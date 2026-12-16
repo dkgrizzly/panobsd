@@ -128,11 +128,12 @@ def lz4_decompress_block(src: bytes, expected_len: int) -> bytes:
 
 
 def build_ptfw(fw_bytes: bytes, load_addr: int, entry_addr: int,
-               use_lz4: bool, corrupt_crc: bool) -> bytes:
+               use_lz4: bool, corrupt_crc: bool,
+               max_slot: int = MAX_FW_SLOT_BYTES) -> bytes:
     if not fw_bytes:
         raise ValueError("Empty firmware binary")
-    if len(fw_bytes) > 1024 * 1024:
-        raise ValueError("Uncompressed firmware exceeds 1 MB LPDDR boot window")
+    if len(fw_bytes) > 2 * 1024 * 1024:
+        raise ValueError("Uncompressed firmware exceeds 2 MB LPDDR boot window")
 
     payload = lz4_compress_block(fw_bytes) if use_lz4 else fw_bytes
     if use_lz4:
@@ -142,9 +143,9 @@ def build_ptfw(fw_bytes: bytes, load_addr: int, entry_addr: int,
             raise AssertionError("LZ4 round-trip mismatch")
 
     total_slot = PTFW_HEADER_SIZE + len(payload)
-    if total_slot > MAX_FW_SLOT_BYTES:
+    if total_slot > max_slot:
         raise ValueError(
-            f"Compressed firmware ({total_slot} B) exceeds 192 KB SPI slot ({MAX_FW_SLOT_BYTES} B)"
+            f"Compressed firmware ({total_slot} B) exceeds SPI slot ({max_slot} B)"
         )
 
     flags = 1 if use_lz4 else 0
@@ -178,8 +179,12 @@ def main() -> int:
     ap.add_argument("--flash-bin", help="Optional 1 MB M25P80 binary output with PTFW at 0x0C0000")
     ap.add_argument("--flash-hex", help="Optional M25P80 byte hex output (1 byte/line) for $readmemh")
     ap.add_argument("--g2", action="store_true", help="Emit sparse G2 16 MB M25P128 $readmemh (@8c000d MAC + @900000 PTFW)")
+    ap.add_argument("--max-slot", type=lambda x: int(x, 0), default=None, help="Maximum SPI app slot bytes")
+    ap.add_argument("--spifs-bin", help="Optional LittleFS SPIFS binary embedded at @980000 in --g2 --flash-hex mode")
     ap.add_argument("--factory-mac", default="ca:fe:02", help="3-byte G2 factory MAC suffix (hex colon-separated)")
     args = ap.parse_args()
+
+    max_slot = args.max_slot if args.max_slot is not None else (256 * 1024 if args.g2 else MAX_FW_SLOT_BYTES)
 
     with open(args.input, "rb") as f:
         fw_bytes = f.read()
@@ -190,6 +195,7 @@ def main() -> int:
         entry_addr=args.entry_addr,
         use_lz4=not args.raw,
         corrupt_crc=args.corrupt_crc,
+        max_slot=max_slot,
     )
 
     with open(args.output, "wb") as f:
@@ -198,7 +204,7 @@ def main() -> int:
     ratio = 100.0 * len(ptfw) / len(fw_bytes)
     print(
         f"Packed {args.input}: raw={len(fw_bytes)} B -> ptfw={len(ptfw)} B "
-        f"({ratio:.1f}%), limit={MAX_FW_SLOT_BYTES} B"
+        f"({ratio:.1f}%), limit={max_slot} B"
     )
 
     if args.flash_bin or args.flash_hex:
@@ -214,6 +220,12 @@ def main() -> int:
                     f.write("@900000\n")
                     for b in ptfw:
                         f.write(f"{b:02x}\n")
+                    if args.spifs_bin:
+                        with open(args.spifs_bin, "rb") as sf:
+                            spifs_bytes = sf.read()
+                        f.write("@980000\n")
+                        for b in spifs_bytes:
+                            f.write(f"{b:02x}\n")
         else:
             flash = bytearray([0xFF] * FLASH_SIZE)
             flash[FW_FLASH_OFFSET:FW_FLASH_OFFSET + len(ptfw)] = ptfw

@@ -12,7 +12,7 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 | :--- | :--- | :--- | :--- |
 | **M0** | Repo Bootstrap, G2B Gateware Import, Build Rules & Architecture Specs | `SPEC-000`..`SPEC-004` | Complete |
 | **M1** | Hazard3 `U_MODE=1`, `RV32IMAC_Zba_Zbb_Zbs` & 32-Entry MIPS-Style Software-Managed TLB RTL | `SPEC-001`, `SPEC-002` | Complete |
-| **M2** | Two-Stage Bootloader (`boot_rom` + `panoboot` with SPIFS Config/Kernel/Ramdisk & TFTP) | `SPEC-003` | Planned |
+| **M2** | Two-Stage Bootloader (`boot_rom` + `panoboot` with SPIFS Config/Kernel/Ramdisk & TFTP) | `SPEC-003` | Complete |
 | **M3** | LiteBSD `sys/riscv/` Kernel Bring-Up, `uart0` Console & Memory Disk (`md0` -> `/bin/sh`) | `SPEC-000`..`SPEC-003` | Planned |
 | **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & ULPI USB HID (`ukbd0`/`ums0`) | `SPEC-004` | Planned |
 | **M5** | Gigabit Ethernet (`if_pano`), BSD TCP/IPv4 Stack, NFS Root & `telnetd` | `SPEC-002`, `SPEC-003` | Planned |
@@ -36,6 +36,7 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 ### M2 — Two-Stage Bootloader (`boot_rom` + `panoboot`)
 - **Deliverables**: Keep the 16 KB Boot SRAM ROM for DDR2 calibration, `panoflash.py` recovery, and loading `panoboot` from SPI flash. Implement stage-2 `panoboot` supporting interactive UART/display prompts, persistent LittleFS boot config (`/boot/boot.cfg`), loading ELF32 kernels + `md0` ramdisks from SPIFS (`/boot/`), and **TFTP** booting over Gigabit Ethernet.
 - **Exit Gate**: Verilator and live G2B hardware boot `panoboot`, load persistent config + ELF32 kernel + ramdisk from SPIFS and TFTP cleanly.
+- **Verified**: `panoboot.ptfw` (`33,727 B` / `256 KB` slot), `test-panoboot-host` (ASan+UBSan), `test-m2-verilator` (`M2_KERNEL_BOOT_PASS`), `test-panoflash`, and live G2B hardware tests (`panoflash.py` flash, `panotool.py` UDP `:5054` info/console/format/upload persistence across reboot, RFC 1350 TFTP download, and `boot spifs` ELF32 `KSEG0` kernel handoff) all pass.
 
 ### M3 — LiteBSD `sys/riscv/` Kernel & Userland (`md0` -> `/bin/sh`)
 - **Deliverables**: Port LiteBSD machine-dependent layer (`sys/riscv/riscv/`: `locore.S`, `machdep.c`, `pmap.c`, `trap.c`, `clock.c`, `sys_machdep.c`, `copy.S`, `uart_pano.c`, `md_pano.c`), config/build integration, static RV32 `ilp32` ELF32 C runtime/syscalls/libc, and `md0` initial ramdisk FFS image with `/sbin/init`, `/bin/sh`, and core BSD utilities.

@@ -112,7 +112,8 @@ PV_GIT_REV     := $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo 00000
 PV_GIT_DIRTY   := $(shell git status --porcelain 2>/dev/null | grep -q . && echo 1 || echo 0)
 
 .PHONY: help check-tools check-licenses check-privacy rv32-check \
-        boot-rom test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 \
+        boot-rom panoboot mkspifs test-panoboot-host test-m2-verilator \
+        test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 \
         test-m1-mmu test-m1-verilator test-panoflash soc-g2-synth soc-g2-bit \
         gateware-g2 soc-g2-prog clean
 
@@ -123,6 +124,10 @@ help:
 	@echo "  make -f Makefile.pano check-privacy  - Verify zero private LAN IPs or real hardware MACs"
 	@echo "  make -f Makefile.pano rv32-check     - Verify RV32IMAC_Zba_Zbb_Zbs compiler build"
 	@echo "  make -f Makefile.pano boot-rom       - Build <=8 KB stage-1 Boot ROM (build/boot.bin & boot.hex)"
+	@echo "  make -f Makefile.pano panoboot       - Build stage-2 panoboot (build/panoboot.bin & panoboot.ptfw)"
+	@echo "  make -f Makefile.pano mkspifs        - Build host LittleFS /boot/ image builder (build/mkspifs)"
+	@echo "  make -f Makefile.pano test-panoboot-host - Run ASan+UBSan panoboot unit tests"
+	@echo "  make -f Makefile.pano test-m2-verilator  - Run M2 Verilator two-stage boot verification"
 	@echo "  make -f Makefile.pano test-smoke-g2  - Run G2 smoke RTL simulation"
 	@echo "  make -f Makefile.pano test-caches    - Run I-Cache / D-Cache / AHB Icarus testbench"
 	@echo "  make -f Makefile.pano test-periph    - Run Timer / UART / GPIO / SPI Master Icarus testbench"
@@ -230,6 +235,82 @@ test-m1-verilator: $(BUILD_DIR)/test_m1_mmu.hex sim/verilator/soc_g2_sim_top.v s
 
 test-panoflash:
 	$(PYTHON) tools/test_panoflash.py
+
+PANOBOOT_SRCS := \
+	boot/panoboot/libc_min.c \
+	boot/panoboot/elf_loader.c \
+	boot/panoboot/boot_cfg.c \
+	boot/panoboot/spi_flash.c \
+	boot/panoboot/spifs.c \
+	boot/panoboot/net_boot.c \
+	boot/panoboot/fb_console.c \
+	boot/panoboot/panoboot_main.c \
+	boot/third_party/littlefs/lfs.c \
+	boot/third_party/littlefs/lfs_util.c
+
+PANOBOOT_HDRS := $(wildcard boot/panoboot/*.h) boot/rom/panovnc_regs.h
+
+$(BUILD_DIR)/panoboot.ptfw: $(BUILD_DIR) boot/panoboot/panoboot.ld boot/panoboot/start.S $(PANOBOOT_SRCS) $(PANOBOOT_HDRS) tools/pack_fw.py
+	$(RV_GCC) $(RV_ARCH) -Os -Wall -Werror -ffreestanding -nostdlib \
+		-DLFS_CONFIG=lfs_config.h -Iboot/panoboot -Iboot/rom \
+		-Wl,-T,boot/panoboot/panoboot.ld \
+		boot/panoboot/start.S $(PANOBOOT_SRCS) -lgcc -o $(BUILD_DIR)/panoboot.elf
+	$(RV_OBJCOPY) -O binary $(BUILD_DIR)/panoboot.elf $(BUILD_DIR)/panoboot.bin
+	$(RV_SIZE) $(BUILD_DIR)/panoboot.elf
+	$(PYTHON) tools/pack_fw.py $(BUILD_DIR)/panoboot.bin -o $(BUILD_DIR)/panoboot.ptfw \
+		--load-addr 0x40000000 --entry-addr 0x40000000 --g2 --max-slot 0x40000
+
+panoboot: $(BUILD_DIR)/panoboot.ptfw
+
+$(BUILD_DIR)/mkspifs: $(BUILD_DIR) tools/mkspifs.c boot/third_party/littlefs/lfs.c boot/third_party/littlefs/lfs_util.c
+	gcc -O2 -Wall -Wextra -Werror tools/mkspifs.c \
+		boot/third_party/littlefs/lfs.c boot/third_party/littlefs/lfs_util.c \
+		-o $(BUILD_DIR)/mkspifs
+
+mkspifs: $(BUILD_DIR)/mkspifs
+
+test-panoboot-host: $(BUILD_DIR) sim/test_panoboot_host.c $(PANOBOOT_HDRS)
+	gcc $(HOST_SAN_FLAGS) -O1 -Wall -Wextra -Werror \
+		-DPANOBOOT_HOST_TEST -DSPI_FLASH_HOST_MOCK -DPANOVNC_HOST_BOARD_HOOK \
+		-DLFS_CONFIG=lfs_config.h -Iboot/panoboot -Iboot/rom \
+		sim/test_panoboot_host.c \
+		boot/panoboot/libc_min.c boot/panoboot/elf_loader.c boot/panoboot/boot_cfg.c \
+		boot/panoboot/spi_flash.c boot/panoboot/spifs.c boot/panoboot/net_boot.c \
+		boot/third_party/littlefs/lfs.c boot/third_party/littlefs/lfs_util.c \
+		-o $(BUILD_DIR)/test_panoboot_host
+	$(HOST_SAN_ENV) ./$(BUILD_DIR)/test_panoboot_host
+
+$(BUILD_DIR)/test_m2_kernel.elf: $(BUILD_DIR) boot/test_m2_kernel/test_m2.ld boot/test_m2_kernel/test_m2_start.S boot/test_m2_kernel/test_m2_kernel.c boot/panoboot/panoboot.h
+	$(RV_GCC) $(RV_ARCH) -Os -Wall -Werror -ffreestanding -nostdlib \
+		-Iboot/panoboot -Wl,-T,boot/test_m2_kernel/test_m2.ld \
+		boot/test_m2_kernel/test_m2_start.S boot/test_m2_kernel/test_m2_kernel.c \
+		-lgcc -o $(BUILD_DIR)/test_m2_kernel.elf
+	$(RV_SIZE) $(BUILD_DIR)/test_m2_kernel.elf
+
+$(BUILD_DIR)/flash_m2_sim.hex: $(BUILD_DIR)/panoboot.ptfw $(BUILD_DIR)/mkspifs $(BUILD_DIR)/test_m2_kernel.elf tools/pack_fw.py
+	@printf "timeout=0\nautoboot=1\nboot_source=spifs\nkernel=/boot/vmunix\nramdisk=/boot/ramdisk.fs\nbootargs=console=uart0 root=md0\nnet_mode=static\nip=192.0.2.20\n" > $(BUILD_DIR)/m2_sim_boot.cfg
+	@printf "MD0!PANOBSD_RAMDISK_M2_OK\n" > $(BUILD_DIR)/m2_sim_ramdisk.fs
+	./$(BUILD_DIR)/mkspifs -o $(BUILD_DIR)/m2_spifs_sim.bin \
+		--add /boot/boot.cfg=$(BUILD_DIR)/m2_sim_boot.cfg \
+		--add /boot/vmunix=$(BUILD_DIR)/test_m2_kernel.elf \
+		--add /boot/ramdisk.fs=$(BUILD_DIR)/m2_sim_ramdisk.fs
+	$(PYTHON) tools/pack_fw.py $(BUILD_DIR)/panoboot.bin -o $(BUILD_DIR)/panoboot_sim.ptfw \
+		--load-addr 0x40000000 --entry-addr 0x40000000 --g2 --max-slot 0x40000 \
+		--flash-hex $(BUILD_DIR)/flash_m2_sim.hex --spifs-bin $(BUILD_DIR)/m2_spifs_sim.bin
+
+test-m2-verilator: boot-rom $(BUILD_DIR)/flash_m2_sim.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m2_boot.cpp
+	@mkdir -p obj_dir/m2_boot
+	$(VERILATOR) --cc --exe --build -j 4 -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/boot.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_m2_sim.hex"' \
+		$(HAZARD3_INC) --top-module soc_g2_sim_top -Mdir obj_dir/m2_boot \
+		sim/verilator/soc_g2_sim_top.v $(SOC_SRCS) $(DDR2_SRCS) \
+		sim/models/ddr2_model.v sim/models/m25p80_model.v \
+		sim/verilator/tb_soc_m2_boot.cpp
+	./obj_dir/m2_boot/Vsoc_g2_sim_top
 
 soc-g2-synth: boot-rom
 	$(YOSYS) -q -l $(BUILD_DIR)/g2_synth.log -p "\
