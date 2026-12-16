@@ -15,6 +15,7 @@ module hazard3_decode #(
 
 	input  wire [31:0]          fd_cir,
 	input  wire [1:0]           fd_cir_err,
+	input  wire [1:0]           fd_cir_pgfault,
 	input  wire [1:0]           fd_cir_predbranch,
 	input  wire [1:0]           fd_cir_vld,
 	input  wire                 fd_cir_is_32bit,
@@ -134,6 +135,10 @@ wire [31:0] d_imm_j = {{12{d_instr[31]}}, d_instr[19:12], d_instr[20], d_instr[3
 // us to know an instruction's size.
 wire d_except_instr_bus_fault = fd_cir_vld > 2'd0 && fd_cir_err[0] ||
 	fd_cir_vld > 2'd1 && fd_cir_is_32bit && fd_cir_err[1];
+wire d_except_instr_pgfault = |MMU_TLB && (
+	(fd_cir_vld > 2'd0 && fd_cir_pgfault[0]) ||
+	(fd_cir_vld > 2'd1 && fd_cir_is_32bit && fd_cir_pgfault[1])
+);
 
 assign d_starved = ~|fd_cir_vld || fd_cir_vld[0] && fd_cir_is_32bit;
 
@@ -555,7 +560,7 @@ always @ (*) begin
 	d_fence_i         = raw_fence_i;
 	d_fence_d         = raw_fence_d;
 
-	if (d_invalid || d_starved || d_except_instr_bus_fault || partial_predicted_branch) begin
+	if (d_invalid || d_starved || d_except_instr_bus_fault || d_except_instr_pgfault || partial_predicted_branch) begin
 		d_rs1             = {W_REGADDR{1'b0}};
 		d_rs2             = {W_REGADDR{1'b0}};
 		d_rd              = {W_REGADDR{1'b0}};
@@ -573,7 +578,9 @@ always @ (*) begin
 		if (EXTENSION_M)
 			d_aluop = ALUOP_ADD;
 
-		if (d_except_instr_bus_fault)
+		if (d_except_instr_pgfault)
+			d_except = EXCEPT_INSTR_PAGE_FAULT;
+		else if (d_except_instr_bus_fault)
 			d_except = EXCEPT_INSTR_FAULT;
 		else if (d_invalid && !d_starved)
 			d_except = EXCEPT_INSTR_ILLEGAL;

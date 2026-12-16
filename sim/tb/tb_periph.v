@@ -26,7 +26,7 @@ module tb_periph;
 
     reg  button = 1'b0;
     wire led_red, led_green, led_blue, usb_rst_n, uhub_rst_n, eth_rst_n;
-    wire gpio_btn_irq;
+    wire gpio_btn_irq, uart_rx_irq;
     wire uart_txd;
 
     wire spi_cs_n, spi_clk, spi_mosi, spi_miso;
@@ -38,7 +38,7 @@ module tb_periph;
         .hreadyout(tim_hready), .hresp(tim_hresp),
         .dcm_locked(1'b1), .mem_init_done(1'b1),
         .flush_i(flush_i), .flush_d(flush_d), .soft_reset_req(soft_reset_req), .lpddr_rd_tap(),
-        .irq_in({15'd0, gpio_btn_irq}), .irq_out(irq_out), .timer_irq_out(timer_irq_out)
+        .irq_in({10'd0, uart_rx_irq, 4'd0, gpio_btn_irq}), .irq_out(irq_out), .timer_irq_out(timer_irq_out)
     );
 
     gpio_ctrl u_gpio (
@@ -49,6 +49,7 @@ module tb_periph;
         .button(button), .led_red(led_red), .led_green(led_green), .led_blue(led_blue),
         .usb_rst_n(usb_rst_n), .uhub_rst_n(uhub_rst_n), .eth_rst_n(eth_rst_n),
         .gpio_btn_irq(gpio_btn_irq),
+        .uart_rx_irq(uart_rx_irq),
         .uart_txd(uart_txd), .uart_rxd(uart_txd) // loopback!
     );
 
@@ -143,7 +144,7 @@ module tb_periph;
         if (led_green !== 1'b0 || led_red !== 1'b1 || led_blue !== 1'b1) begin
             $display("FAIL: LED polarity mismatch r=%b g=%b b=%b", led_red, led_green, led_blue); $fatal(1);
         end
-        reg_write(0, 32'h24, 32'h0001); // enable IRQ0
+        reg_write(0, 32'h24, 32'h0021); // enable IRQ0 (button) & IRQ5 (uart_rx_irq)
         reg_write(1, 32'h08, 32'h0001); // enable button IRQ
         button = 1'b1;
         repeat (5) @(posedge clk);
@@ -153,11 +154,20 @@ module tb_periph;
         if (irq_out[0] !== 1'b0) begin $display("FAIL: button IRQ did not clear"); $fatal(1); end
 
         reg_write(1, 32'h18, 32'd4); // fast baud_div=4 for UART loopback
+        if (uart_rx_irq !== 1'b0) begin $display("FAIL: initial uart_rx_irq nonzero"); $fatal(1); end
         reg_write(1, 32'h10, 32'h0000_00A5);
         v = 32'h04; // rx_empty bit2
         while (v[2]) reg_read(1, 32'h14, v);
+        @(posedge clk);
+        if (uart_rx_irq !== 1'b1 || irq_out[5] !== 1'b1) begin
+            $display("FAIL: uart_rx_irq did not assert (rx_irq=%b irq5=%b)", uart_rx_irq, irq_out[5]); $fatal(1);
+        end
         reg_read(1, 32'h10, v);
         if (v !== 32'h0000_01A5) begin $display("FAIL: UART loopback got %08x", v); $fatal(1); end
+        @(posedge clk);
+        if (uart_rx_irq !== 1'b0 || irq_out[5] !== 1'b0) begin
+            $display("FAIL: uart_rx_irq did not clear after RX read (rx_irq=%b irq5=%b)", uart_rx_irq, irq_out[5]); $fatal(1);
+        end
 
         // 2b. RGB LED Hardware PWM (REG_GPIO_LED_PWM @ 0x1C)
         reg_write(1, 32'h1C, 32'h0180_00FF); // en=1, B=128, G=0, R=255

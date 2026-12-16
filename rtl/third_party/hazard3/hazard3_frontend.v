@@ -25,6 +25,8 @@ module hazard3_frontend #(
 	input  wire              mem_addr_rdy,
 	input  wire [W_DATA-1:0] mem_data,
 	input  wire              mem_data_err,
+	input  wire              mem_data_pgfault,
+	input  wire [3:0]        mem_data_tlb_reason,
 	input  wire              mem_data_vld,
 
 	// Jump/flush interface
@@ -53,6 +55,8 @@ module hazard3_frontend #(
 	input  wire [1:0]        cir_use,              // number of halfwords D intends to consume
 	                                               // *may* be a function of hready
 	output wire [1:0]        cir_err,              // Bus error on upper/lower halfword of CIR.
+	output wire [1:0]        cir_pgfault,          // TLB page fault on upper/lower halfword of CIR.
+	output wire [3:0]        cir_tlb_reason,       // TLB fault reason for first faulting halfword.
 	output wire [1:0]        cir_predbranch,       // Set for last halfword of a predicted-taken branch
 	output wire              cir_break_any,        // Set for exact match of a breakpoint address on CIR LSB
 	output wire              cir_break_d_mode,     // As above but specifically break to debug mode
@@ -148,6 +152,8 @@ reg [1:0] mem_data_predbranch;
 
 reg  [W_DATA-1:0]    fifo_mem          [0:FIFO_DEPTH];
 reg                  fifo_err          [0:FIFO_DEPTH];
+reg                  fifo_pgfault      [0:FIFO_DEPTH];
+reg  [3:0]           fifo_tlb_reason   [0:FIFO_DEPTH];
 reg  [1:0]           fifo_break_any    [0:FIFO_DEPTH];
 reg  [1:0]           fifo_break_d_mode [0:FIFO_DEPTH];
 reg  [1:0]           fifo_predbranch   [0:FIFO_DEPTH];
@@ -169,6 +175,8 @@ always @ (*) begin: boundary_conditions
 	fifo_mem[FIFO_DEPTH] = mem_data;
 	fifo_predbranch[FIFO_DEPTH] = 2'b00;
 	fifo_err[FIFO_DEPTH] = 1'b0;
+	fifo_pgfault[FIFO_DEPTH] = 1'b0;
+	fifo_tlb_reason[FIFO_DEPTH] = 4'd0;
 	fifo_break_any[FIFO_DEPTH] = 2'b00;
 	fifo_break_d_mode[FIFO_DEPTH] = 2'b00;
 	for (i = 0; i <= FIFO_DEPTH; i = i + 1) begin
@@ -191,6 +199,8 @@ always @ (posedge clk or negedge rst_n) begin: fifo_update
 			fifo_valid_hw[i] <= 2'b00;
 			fifo_mem[i] <= 32'd0;
 			fifo_err[i] <= 1'b0;
+			fifo_pgfault[i] <= 1'b0;
+			fifo_tlb_reason[i] <= 4'd0;
 			fifo_break_any[i] <= 2'b00;
 			fifo_break_d_mode[i] <= 2'b00;
 			fifo_predbranch[i] <= 2'b00;
@@ -204,6 +214,8 @@ always @ (posedge clk or negedge rst_n) begin: fifo_update
 			if (fifo_pop || (fifo_push && !fifo_valid[i])) begin
 				fifo_mem[i]          <= fifo_valid[i + 1] ? fifo_mem[i + 1]          : mem_data;
 				fifo_err[i]          <= fifo_valid[i + 1] ? fifo_err[i + 1]          : mem_or_pmp_err;
+				fifo_pgfault[i]      <= fifo_valid[i + 1] ? fifo_pgfault[i + 1]      : mem_data_pgfault;
+				fifo_tlb_reason[i]   <= fifo_valid[i + 1] ? fifo_tlb_reason[i + 1]   : mem_data_tlb_reason;
 				fifo_break_any[i]    <= fifo_valid[i + 1] ? fifo_break_any[i + 1]    : mem_break_any;
 				fifo_break_d_mode[i] <= fifo_valid[i + 1] ? fifo_break_d_mode[i + 1] : mem_break_d_mode;
 				fifo_predbranch[i]   <= fifo_valid[i + 1] ? fifo_predbranch[i + 1]   : mem_data_predbranch;
@@ -223,6 +235,8 @@ always @ (posedge clk or negedge rst_n) begin: fifo_update
 		if (fifo_dbg_inject) begin
 			fifo_mem[0] <= dbg_instr_data;
 			fifo_err[0] <= 1'b0;
+			fifo_pgfault[0] <= 1'b0;
+			fifo_tlb_reason[0] <= 4'd0;
 			fifo_predbranch[0] <= 2'b00;
 			fifo_break_any[0] <= 2'b00;
 			fifo_break_d_mode[0] <= 2'b00;
@@ -580,7 +594,9 @@ endgenerate
 
 // The entries ("slots") are slightly larger than 16 bits because they also
 // contain metadata like bus errors:
-localparam W_SLOT                = 4 + W_BUNDLE;
+localparam W_SLOT                = 9 + W_BUNDLE;
+localparam SLOT_PGFAULT_BIT      = 8 + W_BUNDLE;
+localparam SLOT_REASON_LSB       = 4 + W_BUNDLE;
 localparam SLOT_BREAK_ANY_BIT    = 3 + W_BUNDLE;
 localparam SLOT_BREAK_D_MODE_BIT = 2 + W_BUNDLE;
 localparam SLOT_ERR_BIT          = 1 + W_BUNDLE;
@@ -594,11 +610,15 @@ wire                fetch_data_vld   = !fifo_empty || (mem_data_vld && ~|ctr_flu
 wire [W_DATA-1:0]   fetch_data         = fifo_empty ? mem_data            : fifo_rdata;
 wire [1:0]          fetch_data_hwvld   = fifo_empty ? mem_data_hwvld      : fifo_valid_hw[0];
 wire                fetch_bus_err      = fifo_empty ? mem_or_pmp_err      : fifo_err[0];
+wire                fetch_pgfault      = fifo_empty ? mem_data_pgfault    : fifo_pgfault[0];
+wire [3:0]          fetch_tlb_reason   = fifo_empty ? mem_data_tlb_reason : fifo_tlb_reason[0];
 wire [1:0]          fetch_break_any    = fifo_empty ? mem_break_any       : fifo_break_any[0];
 wire [1:0]          fetch_break_d_mode = fifo_empty ? mem_break_d_mode    : fifo_break_d_mode[0];
 wire [1:0]          fetch_predbranch   = fifo_empty ? mem_data_predbranch : fifo_predbranch[0];
 
 wire [W_SLOT-1:0] fetch_contents_hw1 = {
+	fetch_pgfault,
+	fetch_tlb_reason,
 	fetch_break_any[1],
 	fetch_break_d_mode[1],
 	fetch_bus_err,
@@ -607,6 +627,8 @@ wire [W_SLOT-1:0] fetch_contents_hw1 = {
 };
 
 wire [W_SLOT-1:0] fetch_contents_hw0 = {
+	fetch_pgfault,
+	fetch_tlb_reason,
 	fetch_break_any[0],
 	fetch_break_d_mode[0],
 	fetch_bus_err,
@@ -685,6 +707,15 @@ assign cir_err = {
 	buf_contents[1 * W_SLOT + SLOT_ERR_BIT],
 	buf_contents[0 * W_SLOT + SLOT_ERR_BIT]
 };
+
+assign cir_pgfault = {
+	buf_contents[1 * W_SLOT + SLOT_PGFAULT_BIT],
+	buf_contents[0 * W_SLOT + SLOT_PGFAULT_BIT]
+};
+
+assign cir_tlb_reason = cir_pgfault[0] ?
+	buf_contents[0 * W_SLOT + SLOT_REASON_LSB +: 4] :
+	buf_contents[1 * W_SLOT + SLOT_REASON_LSB +: 4];
 
 assign cir_predbranch = {
 	buf_contents[1 * W_SLOT + SLOT_PREDBRANCH_BIT],

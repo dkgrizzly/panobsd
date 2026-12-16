@@ -7,7 +7,7 @@
 | Milestone | Scope | Status |
 | :--- | :--- | :--- |
 | **M0** | Repo Bootstrap, G2B Gateware Import, Build Rules & Architecture Specs | Complete (Sim Verified) |
-| **M1** | Hazard3 `U_MODE`, `RV32IMAC_Zba_Zbb_Zbs` & 32-Entry Software-Managed TLB RTL | Planned |
+| **M1** | Hazard3 `U_MODE`, `RV32IMAC_Zba_Zbb_Zbs` & 32-Entry Software-Managed TLB RTL | Complete (Sim & Timing Verified) |
 | **M2** | Two-Stage Boot (`boot_rom` + `panoboot` with SPIFS & TFTP Boot) | Planned |
 | **M3** | LiteBSD `sys/riscv/` Kernel Bring-Up, UART Console & Memory Disk (`md0`) | Planned |
 | **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & USB HID (`ukbd0`/`ums0`) | Planned |
@@ -35,8 +35,8 @@ See [docs/milestones.md](docs/milestones.md) for milestone details.
 # 1. Verify toolchain, licenses, privacy hygiene & compiler
 make -f Makefile.pano check-tools check-licenses check-privacy rv32-check
 
-# 2. Run M0 RTL & tool tests
-make -f Makefile.pano boot-rom test-smoke-g2 test-caches test-periph test-ddr2 test-panoflash
+# 2. Run M0/M1 RTL, MMU & tool tests
+make -f Makefile.pano boot-rom test-m1-mmu test-m1-verilator test-smoke-g2 test-caches test-periph test-ddr2 test-panoflash
 
 # 3. Build G2 Rev B gateware (Yosys + Xilinx ISE 14.7)
 make -f Makefile.pano gateware-g2

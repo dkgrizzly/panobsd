@@ -31,6 +31,7 @@ module gpio_ctrl #(
     output wire        uhub_rst_n,
     output wire        eth_rst_n,
     output wire        gpio_btn_irq,
+    output wire        uart_rx_irq,
 
     output wire        uart_txd,
     input  wire        uart_rxd
@@ -148,6 +149,7 @@ module gpio_ctrl #(
     assign eth_rst_n  = gpio_out[6];
 
     assign gpio_btn_irq = gpio_irq_en && gpio_irq_stat;
+    assign uart_rx_irq  = !rx_empty;
     assign hreadyout    = 1'b1;
     assign hresp        = 1'b0;
 

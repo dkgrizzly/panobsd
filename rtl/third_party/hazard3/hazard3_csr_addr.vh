@@ -171,6 +171,16 @@ localparam MEICONTEXT     = 12'hbe5; // External interrupt context register
 localparam MSLEEP         = 12'hbf0; // M-mode sleep control register
 localparam H3MISA         = 12'hbf1; // Hazard3 M-mode ISA identification register
 
+// Custom M-mode MIPS-style TLB MMU CSRs (SPEC-001)
+localparam MTLB_INDEX     = 12'h7c0;
+localparam MTLB_RANDOM    = 12'h7c1;
+localparam MTLB_WIRED     = 12'h7c2;
+localparam MTLB_ENTRYHI   = 12'h7c3;
+localparam MTLB_ENTRYLO   = 12'h7c4;
+localparam MTLB_CMD       = 12'h7c5;
+localparam MTLB_CTRL      = 12'h7c6;
+localparam MTLB_STATUS    = 12'h7c7;
+
 // ----------------------------------------------------------------------------
 // U-mode CSRs
 

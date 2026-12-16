@@ -81,6 +81,7 @@ CRYPTO_RTL_SRCS := \
 
 SOC_SRCS       := \
 	$(HAZARD3_SRCS) \
+	rtl/cpu/hazard3_mmu_tlb.v \
 	rtl/cpu/icache.v \
 	rtl/cpu/dcache.v \
 	rtl/cpu/ahb_interconnect.v \
@@ -112,7 +113,8 @@ PV_GIT_DIRTY   := $(shell git status --porcelain 2>/dev/null | grep -q . && echo
 
 .PHONY: help check-tools check-licenses check-privacy rv32-check \
         boot-rom test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 \
-        test-panoflash soc-g2-synth soc-g2-bit gateware-g2 soc-g2-prog clean
+        test-m1-mmu test-m1-verilator test-panoflash soc-g2-synth soc-g2-bit \
+        gateware-g2 soc-g2-prog clean
 
 help:
 	@echo "PanoBSD Hardware & Firmware Targets (Panologic G2 Rev B):"
@@ -125,6 +127,8 @@ help:
 	@echo "  make -f Makefile.pano test-caches    - Run I-Cache / D-Cache / AHB Icarus testbench"
 	@echo "  make -f Makefile.pano test-periph    - Run Timer / UART / GPIO / SPI Master Icarus testbench"
 	@echo "  make -f Makefile.pano test-ddr2      - Run G2 Dual-Bank DDR2 JEDEC Icarus testbench"
+	@echo "  make -f Makefile.pano test-m1-mmu    - Run Hazard3 TLB MMU Icarus unit testbench"
+	@echo "  make -f Makefile.pano test-m1-verilator - Run M1 Verilator full-SoC MMU/A/B verification"
 	@echo "  make -f Makefile.pano test-panoflash - Run panoflash.py unit tests"
 	@echo "  make -f Makefile.pano gateware-g2    - Build G2B XC6SLX150 bitstream & build/gateware_g2.bin"
 	@echo "  make -f Makefile.pano soc-g2-prog    - Program G2B over JTAG via xc3sprog"
@@ -192,6 +196,37 @@ test-ddr2: $(BUILD_DIR)
 	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_ddr2_ctrl.vvp \
 		$(DDR2_SRCS) sim/models/ddr2_model.v sim/tb/tb_ddr2_ctrl.v
 	$(VVP) $(BUILD_DIR)/tb_ddr2_ctrl.vvp
+
+test-m1-mmu: $(BUILD_DIR)
+	$(IVERILOG) -g2012 -Wall -o $(BUILD_DIR)/tb_mmu_tlb.vvp \
+		rtl/cpu/hazard3_mmu_tlb.v sim/tb/tb_mmu_tlb.v
+	$(VVP) $(BUILD_DIR)/tb_mmu_tlb.vvp
+
+$(BUILD_DIR)/test_m1_mmu.hex: $(BUILD_DIR) boot/test_m1_mmu/test_m1.ld boot/test_m1_mmu/test_m1_start.S boot/test_m1_mmu/test_m1_mmu.c boot/rom/panovnc_regs.h
+	$(RV_GCC) $(RV_ARCH) -Os -Wall -Werror -ffreestanding -nostdlib \
+		-Iboot/rom -Wl,-T,boot/test_m1_mmu/test_m1.ld \
+		boot/test_m1_mmu/test_m1_start.S boot/test_m1_mmu/test_m1_mmu.c \
+		-lgcc -o $(BUILD_DIR)/test_m1_mmu.elf
+	$(RV_OBJCOPY) -O binary $(BUILD_DIR)/test_m1_mmu.elf $(BUILD_DIR)/test_m1_mmu.bin
+	$(RV_SIZE) $(BUILD_DIR)/test_m1_mmu.elf
+	@test $$(stat -c%s $(BUILD_DIR)/test_m1_mmu.bin) -le 8192 || \
+		(echo "ERROR: test_m1_mmu.bin exceeds 8192 bytes" && exit 1)
+	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/test_m1_mmu.bin -o $(BUILD_DIR)/test_m1_mmu.hex --words 2048
+	@printf "00000000\n" > $(BUILD_DIR)/flash_empty.hex
+
+test-m1-verilator: $(BUILD_DIR)/test_m1_mmu.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m1_mmu.cpp
+	@mkdir -p obj_dir/m1_mmu
+	$(VERILATOR) --cc --exe --build -j 4 -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/test_m1_mmu.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_empty.hex"' \
+		$(HAZARD3_INC) --top-module soc_g2_sim_top -Mdir obj_dir/m1_mmu \
+		sim/verilator/soc_g2_sim_top.v $(SOC_SRCS) $(DDR2_SRCS) \
+		sim/models/ddr2_model.v sim/models/m25p80_model.v \
+		sim/verilator/tb_soc_m1_mmu.cpp
+	./obj_dir/m1_mmu/Vsoc_g2_sim_top
 
 test-panoflash:
 	$(PYTHON) tools/test_panoflash.py

@@ -126,6 +126,7 @@ module ulpi_usb_host (
     (* IOB = "FALSE" *) reg [7:0] dbg_rx_q = 8'd0;
     reg [4:0]  dbg_idx_q   = 5'd0;
     reg        dbg_en_q    = 1'b0;
+    reg        dbg_clr_q   = 1'b0;
     integer bi;
     initial begin
         for (bi = 0; bi < 16; bi = bi + 1) begin
@@ -305,6 +306,7 @@ module ulpi_usb_host (
             dbg_rx_q     <= 8'd0;
             dbg_idx_q    <= 5'd0;
             dbg_en_q     <= 1'b0;
+            dbg_clr_q    <= 1'b0;
         end else begin
             req_sync    <= {req_sync[0], cmd_req_tog};
             ulpi_dir_q  <= ulpi_dir;
@@ -318,9 +320,10 @@ module ulpi_usb_host (
             dbg_rx_q    <= ulpi_rx_d;
             dbg_idx_q   <= u_tx_idx[4:0];
             dbg_en_q    <= (u_state != U_IDLE) && !cmd_is_phy && !doing_sof;
+            dbg_clr_q   <= (u_state == U_IDLE && ulpi_bus_idle && (req_sync[1] != cmd_ack_tog) && !cmd_is_phy && !sof_guard_q);
             dbg_prev_st <= dbg_st_q;
 
-            if (u_state == U_IDLE && ulpi_bus_idle && (req_sync[1] != cmd_ack_tog) && !cmd_is_phy && !sof_guard_q) begin
+            if (dbg_clr_q) begin
                 dbg_wr_idx <= 5'd0;
             end else if (dbg_en_q && dbg_wr_idx < 5'd16 &&
                          ((dbg_st_q != dbg_prev_st) || ulpi_dir_q || dbg_nxt_q || dbg_stp_q)) begin

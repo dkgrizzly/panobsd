@@ -329,8 +329,8 @@ module panovnc_g2_top (
         .DUAL_HEAD         (1),
         .USB_MODE_ULPI     (1),
         .ETH_SUPPORT_GMII  (1),
-        .CRYPTO_ENABLE_AES_DEC (1),
-        .CRYPTO_ENABLE_CHACHA  (1),
+        .CRYPTO_ENABLE_AES_DEC (0),
+        .CRYPTO_ENABLE_CHACHA  (0),
         .WIDE_DMA              (1)
     ) u_soc (
         .clk                (clk_50),

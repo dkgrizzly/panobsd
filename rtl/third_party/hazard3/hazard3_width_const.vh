@@ -16,5 +16,5 @@ parameter W_MEMOP   = 5,
 parameter W_BCOND   = 2,
 parameter W_SHAMT   = 5,
 
-parameter W_EXCEPT  = 4,
+parameter W_EXCEPT  = 5,
 parameter W_MULOP   = 3

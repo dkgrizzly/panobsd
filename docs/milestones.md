@@ -11,7 +11,7 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 | Milestone | Scope | Primary Specs | Status |
 | :--- | :--- | :--- | :--- |
 | **M0** | Repo Bootstrap, G2B Gateware Import, Build Rules & Architecture Specs | `SPEC-000`..`SPEC-004` | Complete |
-| **M1** | Hazard3 `U_MODE=1`, `RV32IMAC_Zba_Zbb_Zbs` & 32-Entry MIPS-Style Software-Managed TLB RTL | `SPEC-001`, `SPEC-002` | Planned |
+| **M1** | Hazard3 `U_MODE=1`, `RV32IMAC_Zba_Zbb_Zbs` & 32-Entry MIPS-Style Software-Managed TLB RTL | `SPEC-001`, `SPEC-002` | Complete |
 | **M2** | Two-Stage Bootloader (`boot_rom` + `panoboot` with SPIFS Config/Kernel/Ramdisk & TFTP) | `SPEC-003` | Planned |
 | **M3** | LiteBSD `sys/riscv/` Kernel Bring-Up, `uart0` Console & Memory Disk (`md0` -> `/bin/sh`) | `SPEC-000`..`SPEC-003` | Planned |
 | **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & ULPI USB HID (`ukbd0`/`ums0`) | `SPEC-004` | Planned |
@@ -31,6 +31,7 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 ### M1 — Hazard3 `U_MODE`, `RV32IMAC_Zba_Zbb_Zbs` & MIPS-Style TLB RTL
 - **Deliverables**: Enable `U_MODE=1`, `EXTENSION_A=1`, `EXTENSION_ZBA=1`, `EXTENSION_ZBB=1`, and `EXTENSION_ZBS=1` on Hazard3; add clean `hazard3_mmu_tlb.v` (32-entry fully-associative 4 KB single-page TLB + M-mode custom CSRs `0x7C0`–`0x7C7` + `USEG`/`KSEG0`/`KSEG1`/`KSEG2` segmentation + `mstatus.MPRV` data translation) upstream of the PIPT caches and `ahb_interconnect.v`; add custom Icarus + Verilator MMU/trap/atomic/bitmanip tests.
 - **Exit Gate**: MMU RTL unit suite passes (`TLBR`/`TLBWI`/`TLBWR`/`TLBP`/ASID/Refill/Invalid/Modified/`MPRV`/U-mode isolation/`LR.W`/`SC.W`/`AMO*`), Verilator boot succeeds, and G2B Xilinx ISE build closes timing with `0` errors.
+- **Verified**: `test-m1-mmu`, `test-m1-verilator` (`M1_MMU_PASS`), `test-periph` (including `uart_rx_irq`), `test-caches`, `test-ddr2`, `test-smoke-g2`, `test-panoflash`, `check-licenses`, and `check-privacy` pass; Xilinx ISE `gateware-g2` closes timing with `Timing errors: 0, Score: 0` (`19.741 ns` / `50.656 MHz`, `36,136` Slice LUTs, `16,607` Slice Registers, `43` `RAMB16BWER` + `3` `RAMB8BWER`).
 
 ### M2 — Two-Stage Bootloader (`boot_rom` + `panoboot`)
 - **Deliverables**: Keep the 16 KB Boot SRAM ROM for DDR2 calibration, `panoflash.py` recovery, and loading `panoboot` from SPI flash. Implement stage-2 `panoboot` supporting interactive UART/display prompts, persistent LittleFS boot config (`/boot/boot.cfg`), loading ELF32 kernels + `md0` ramdisks from SPIFS (`/boot/`), and **TFTP** booting over Gigabit Ethernet.

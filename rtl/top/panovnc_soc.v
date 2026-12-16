@@ -238,7 +238,7 @@ module panovnc_soc #(
     wire [3:0]            dc_mem_wstrb;
 
     wire        flush_i_reg, flush_d_reg;
-    wire        gpio_btn_irq, vga_irq, usb_irq_out;
+    wire        gpio_btn_irq, uart_rx_irq, vga_irq, usb_irq_out;
     wire [15:0] irq_to_cpu;
     wire        timer_irq_to_cpu;
 
@@ -257,10 +257,15 @@ module panovnc_soc #(
     hazard3_cpu_2port #(
         .RESET_VECTOR      (32'h0000_0000),
         .MTVEC_INIT        (32'h0000_0000),
-        .EXTENSION_A       (0),
+        .EXTENSION_A       (1),
         .EXTENSION_C       (1),
         .EXTENSION_M       (1),
+        .EXTENSION_ZBA     (1),
+        .EXTENSION_ZBB     (1),
+        .EXTENSION_ZBS     (1),
         .EXTENSION_ZIFENCEI(1),
+        .U_MODE            (1),
+        .MMU_TLB           (1),
         .CSR_M_MANDATORY   (1),
         .CSR_M_TRAP        (1),
         .CSR_COUNTER       (1),
@@ -602,7 +607,7 @@ module panovnc_soc #(
         .flush_d        (flush_d_reg),
         .soft_reset_req (soft_reset_req),
         .lpddr_rd_tap   (lpddr_rd_tap),
-        .irq_in         ({11'd0, eth_irq_out, usb_irq_out, vga_irq, 1'b0, gpio_btn_irq}),
+        .irq_in         ({10'd0, uart_rx_irq, eth_irq_out, usb_irq_out, vga_irq, 1'b0, gpio_btn_irq}),
         .irq_out        (irq_to_cpu),
         .timer_irq_out  (timer_irq_to_cpu)
     );
@@ -631,6 +636,7 @@ module panovnc_soc #(
         .uhub_rst_n   (uhub_rst_n),
         .eth_rst_n    (eth_rst_n),
         .gpio_btn_irq (gpio_btn_irq),
+        .uart_rx_irq  (uart_rx_irq),
         .uart_txd     (uart_txd),
         .uart_rxd     (uart_rxd)
     );

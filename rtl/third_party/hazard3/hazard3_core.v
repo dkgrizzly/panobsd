@@ -122,9 +122,26 @@ wire [W_REGADDR-1:0] f_rs2_coarse;
 wire [W_REGADDR-1:0] f_rs1_fine;
 wire [W_REGADDR-1:0] f_rs2_fine;
 
+wire [W_ADDR-1:0]    f_va_i;
+wire [W_ADDR-1:0]    f_pa_i;
+wire                 f_priv_i;
+wire                 f_aph_req_i;
+wire                 f_aph_rdy_i;
+wire [W_DATA-1:0]    f_rdata_i;
+wire                 f_dph_err_i;
+wire                 f_dph_pgfault_i;
+wire [3:0]           f_dph_tlb_reason_i;
+wire                 f_dph_rdy_i;
+
+wire                 f_i_fault;
+wire [3:0]           f_i_reason;
+wire                 f_i_stall;
+
 wire [31:0]          fd_cir;
 wire [31:0]          fd_cir_raw;
 wire [1:0]           fd_cir_err;
+wire [1:0]           fd_cir_pgfault;
+wire [3:0]           fd_cir_tlb_reason;
 wire                 fd_cir_break_any;
 wire                 fd_cir_break_d_mode;
 wire [1:0]           fd_cir_predbranch;
@@ -172,14 +189,16 @@ hazard3_frontend #(
 	.rst_n                (rst_n),
 
 	.mem_size             (f_mem_size),
-	.mem_addr             (bus_haddr_i),
-	.mem_priv             (bus_priv_i),
-	.mem_addr_vld         (bus_aph_req_i),
-	.mem_addr_rdy         (bus_aph_ready_i),
+	.mem_addr             (f_va_i),
+	.mem_priv             (f_priv_i),
+	.mem_addr_vld         (f_aph_req_i),
+	.mem_addr_rdy         (f_aph_rdy_i),
 
-	.mem_data             (bus_rdata_i),
-	.mem_data_err         (bus_dph_err_i),
-	.mem_data_vld         (bus_dph_ready_i),
+	.mem_data             (f_rdata_i),
+	.mem_data_err         (f_dph_err_i),
+	.mem_data_pgfault     (f_dph_pgfault_i),
+	.mem_data_tlb_reason  (f_dph_tlb_reason_i),
+	.mem_data_vld         (f_dph_rdy_i),
 
 	.jump_target          (f_jump_target),
 	.jump_priv            (f_jump_priv),
@@ -196,6 +215,8 @@ hazard3_frontend #(
 	.cir                  (fd_cir),
 	.cir_raw              (fd_cir_raw),
 	.cir_err              (fd_cir_err),
+	.cir_pgfault          (fd_cir_pgfault),
+	.cir_tlb_reason       (fd_cir_tlb_reason),
 	.cir_predbranch       (fd_cir_predbranch),
 	.cir_break_any        (fd_cir_break_any),
 	.cir_break_d_mode     (fd_cir_break_d_mode),
@@ -302,6 +323,7 @@ hazard3_decode #(
 
 	.fd_cir                  (fd_cir),
 	.fd_cir_err              (fd_cir_err),
+	.fd_cir_pgfault          (fd_cir_pgfault),
 	.fd_cir_predbranch       (fd_cir_predbranch),
 	.fd_cir_vld              (fd_cir_vld),
 	.fd_cir_is_32bit         (fd_cir_is_32bit),
@@ -393,6 +415,12 @@ wire                 m_trap_enter_rdy = f_jump_rdy;
 wire                 x_mmode_loadstore;
 wire                 m_mmode_trap_entry;
 
+reg  [W_DATA-1:0]    xm_mtval;
+reg  [3:0]           xm_tlb_reason;
+reg                  xm_tlb_is_write;
+reg                  xm_tlb_is_exec;
+reg                  xm_tlb_was_user;
+
 reg  [W_REGADDR-1:0] xm_rs1;
 reg  [W_REGADDR-1:0] xm_rs2;
 reg  [W_REGADDR-1:0] xm_rd;
@@ -449,6 +477,9 @@ wire m_generating_result =
 	(|EXTENSION_A && xm_memop == MEMOP_SC_W) || // sc.w success result is data phase
 	(|EXTENSION_M && m_fast_mul_result_vld);
 
+reg [2:0] x_rs1_select_regs_xm_mw;
+reg [2:0] x_rs2_select_regs_xm_mw;
+
 reg x_stall_on_raw;
 
 always @ (*) begin
@@ -457,12 +488,14 @@ always @ (*) begin
 		x_stall_on_raw =
 			|xm_rd && (xm_rd == d_rs1 || xm_rd == d_rs2) ||
 			|mw_rd && (mw_rd == d_rs1 || mw_rd == d_rs2);
-	end else if (m_generating_result) begin
-		// With the full bypass network, load-use (or fast multiply-use) is the only RAW stall
-		if (|xm_rd && xm_rd == d_rs1) begin
+	end else if (m_generating_result && !d_starved) begin
+		// With the full bypass network, load-use (or fast multiply-use) is the only RAW stall.
+		// Use pre-computed registered bypass match flags (superset of d_rs1/d_rs2 == xm_rd)
+		// to keep frontend.cir -> d_rs1/d_rs2 decode off the x_stall critical path.
+		if (x_rs1_select_regs_xm_mw[1]) begin
 			// Store addresses cannot be bypassed later, so there is no exception here.
 			x_stall_on_raw = 1'b1;
-		end else if (|xm_rd && xm_rd == d_rs2) begin
+		end else if (x_rs2_select_regs_xm_mw[1]) begin
 			// Store data can be bypassed in M. Any other instructions must stall.
 			x_stall_on_raw = !(d_memop == MEMOP_SW || d_memop == MEMOP_SH || d_memop == MEMOP_SB);
 		end
@@ -471,12 +504,14 @@ end
 
 wire x_stall_on_fence;
 wire x_stall_muldiv;
+wire x_stall_on_tlb;
 wire x_jump_req;
 
 assign x_stall =
 	m_stall ||
 	x_stall_on_trap ||
 	x_stall_on_exclusive_overlap ||
+	x_stall_on_tlb ||
 	x_stall_on_amo ||
 	x_stall_on_raw ||
 	x_stall_on_fence ||
@@ -487,6 +522,15 @@ assign x_stall =
 wire m_sleep_stall_release;
 
 wire x_loadstore_pmp_fail;
+wire x_loadstore_tlb_fail;
+wire [W_ADDR-1:0] x_va_d;
+wire [W_ADDR-1:0] x_pa_d;
+wire              x_d_fault;
+wire [3:0]        x_d_reason;
+wire              x_d_tlb_stall;
+wire              x_tlb_busy;
+reg               x_amo_tlb_fail_q;
+reg  [3:0]        x_amo_tlb_reason_q;
 wire x_trig_step_break;
 wire x_trig_break = fd_cir_break_any || x_trig_step_break;
 wire x_trig_break_d_mode = fd_cir_break_d_mode;
@@ -524,9 +568,6 @@ wire [W_REGADDR-1:0] d_rs2_predecoded_nxt = REGADDR_MASK & (
 
 wire [W_REGADDR-1:0] xm_rd_nxt;
 wire [W_REGADDR-1:0] mw_rd_nxt;
-
-reg [2:0] x_rs1_select_regs_xm_mw;
-reg [2:0] x_rs2_select_regs_xm_mw;
 
 always @ (posedge clk or negedge rst_n) begin
 	if (!rst_n) begin
@@ -610,7 +651,7 @@ hazard3_alu #(
 
 // Load/store bus request
 
-wire x_unaligned_addr = d_memop != MEMOP_NONE && (
+wire x_unaligned_addr = d_memop != MEMOP_NONE && !x_d_tlb_stall && (
 	bus_hsize_d == HSIZE_WORD && |bus_haddr_d[1:0] ||
 	bus_hsize_d == HSIZE_HWORD && bus_haddr_d[0]
 );
@@ -642,34 +683,44 @@ assign bus_aph_excl_d = |EXTENSION_A && (
 always @ (posedge clk or negedge rst_n) begin
 	if (!rst_n) begin
 		x_amo_phase <= 3'h0;
+		x_amo_tlb_fail_q <= 1'b0;
+		x_amo_tlb_reason_q <= 4'd0;
 	end else if (|EXTENSION_A && d_memop_is_amo && (
 		bus_aph_ready_d || bus_dph_ready_d ||
-		m_trap_enter_vld || x_unaligned_addr || x_loadstore_pmp_fail ||
+		m_trap_enter_vld || x_unaligned_addr || x_loadstore_pmp_fail || x_loadstore_tlb_fail ||
 		x_amo_phase == 3'h4
 	)) begin
 		if (m_trap_enter_vld) begin
 			// Bail out, squash the in-progress AMO.
 			x_amo_phase <= 3'h0;
-		end else if (x_stall_on_raw || x_stall_on_exclusive_overlap || m_trap_enter_soon) begin
-			// First address phase stalled due to address dependency on
-			// previous load/mul/etc. Shouldn't be possible in later phases.
+			x_amo_tlb_fail_q <= 1'b0;
+		end else if (x_stall_on_raw || x_stall_on_exclusive_overlap || x_stall_on_tlb || m_trap_enter_soon) begin
+			// First address phase stalled due to dependency or multi-cycle TLB lookup.
 			x_amo_phase <= 3'h0;
+			x_amo_tlb_fail_q <= 1'b0;
 		end else if (x_amo_phase == 3'h4) begin
 			// Clear fault phase once it goes through to stage 3 and excepts
-			if (!x_stall)
+			if (!x_stall) begin
 				x_amo_phase <= 3'h0;
-		end else if (x_unaligned_addr || x_loadstore_pmp_fail) begin
+				x_amo_tlb_fail_q <= 1'b0;
+			end
+		end else if (x_unaligned_addr || x_loadstore_pmp_fail || x_loadstore_tlb_fail) begin
 			x_amo_phase <= 3'h4;
+			x_amo_tlb_fail_q <= !x_unaligned_addr && !x_loadstore_pmp_fail && x_loadstore_tlb_fail;
+			x_amo_tlb_reason_q <= x_d_reason;
 		end else if (x_amo_phase == 3'h1 && !bus_dph_exokay_d) begin
 			// Load reserve fail indicates the memory region does not support
 			// exclusives, so we will never succeed at store. Exception.
 			x_amo_phase <= 3'h4;
+			x_amo_tlb_fail_q <= 1'b0;
 		end else if ((x_amo_phase == 3'h1 || x_amo_phase == 3'h3) && bus_dph_err_d) begin
 			// Bus fault. Exception.
 			x_amo_phase <= 3'h4;
+			x_amo_tlb_fail_q <= 1'b0;
 		end else if (x_amo_phase == 3'h3) begin
 			// Either we're done, or the write failed. Either way, back to the start.
 			x_amo_phase <= 3'h0;
+			x_amo_tlb_fail_q <= 1'b0;
 		end else begin
 			// Default progression: read addr -> read data -> write addr -> write data
 			x_amo_phase <= x_amo_phase + 3'h1;
@@ -760,9 +811,11 @@ wire [W_ADDR-1:0] x_addr_sum =
 	(d_addr_is_regoffs ? x_rs1_bypass : d_pc) +
 	d_addr_offs;
 
+assign x_va_d = x_addr_sum;
+
 always @ (*) begin
 	// Need to be careful not to use anything hready-sourced to gate htrans!
-	bus_haddr_d = x_addr_sum;
+	bus_haddr_d = debug_mode ? x_va_d : x_pa_d;
 	bus_hwrite_d = x_memop_write;
 	bus_priv_d = x_mmode_loadstore;
 	case (d_memop)
@@ -779,7 +832,9 @@ always @ (*) begin
 	bus_aph_req_d = x_memop_vld && !(
 		x_stall_on_raw ||
 		x_stall_on_exclusive_overlap ||
+		x_stall_on_tlb ||
 		x_loadstore_pmp_fail ||
+		x_loadstore_tlb_fail ||
 		x_trig_break ||
 		x_unaligned_addr ||
 		m_trap_enter_soon ||
@@ -1004,6 +1059,160 @@ end else begin: no_pmp
 end
 endgenerate
 
+// PanoBSD software-managed TLB MMU (SPEC-001)
+
+wire [11:0]       x_mmu_cfg_addr;
+wire              x_mmu_cfg_wen;
+wire [W_DATA-1:0] x_mmu_cfg_wdata;
+wire [W_DATA-1:0] x_mmu_cfg_rdata;
+wire              m_mmu_fault_commit;
+
+assign bus_priv_i     = f_priv_i;
+assign x_stall_on_tlb = x_d_tlb_stall || (x_tlb_busy && (d_csr_ren || d_csr_wen));
+
+generate
+if (MMU_TLB != 0) begin: have_mmu_tlb
+
+	wire f_i_fault_raw;
+	wire x_d_fault_raw;
+
+	// Hold active AHB5 I-port address phase until bus_aph_ready_i if TLB updates mid-wait-state
+	reg               i_aph_locked;
+	reg  [W_ADDR-1:0] i_aph_addr_q;
+
+	reg  [1:0] i_real_dph_pending;
+	reg        i_syn_dph_pending;
+	reg  [3:0] i_syn_reason_q;
+
+	wire f_i_req      = f_aph_req_i && !debug_mode && !i_aph_locked;
+	wire f_i_miss_ack = f_aph_req_i && f_i_fault && !f_i_stall && (i_real_dph_pending == 2'd0) && !i_syn_dph_pending;
+
+	wire x_d_tlb_req = x_memop_vld && !debug_mode &&
+		!x_stall_on_raw && !x_stall_on_exclusive_overlap &&
+		!x_trig_break && !m_trap_enter_soon &&
+		!((xm_sleep_wfi || xm_sleep_block) && !m_sleep_stall_release);
+	wire x_d_tlb_consume = !x_stall;
+	wire x_d_tlb_abort   = m_trap_enter_vld;
+
+	assign f_i_fault = f_i_fault_raw && !debug_mode && !f_i_stall;
+	assign x_d_fault = x_d_fault_raw && !debug_mode;
+	assign x_loadstore_tlb_fail = x_d_fault && x_memop_vld && !x_unaligned_addr && !x_d_tlb_stall;
+
+	assign m_mmu_fault_commit = m_trap_enter_vld && m_trap_enter_rdy && !m_trap_is_irq && (
+		xm_except == EXCEPT_INSTR_PAGE_FAULT ||
+		xm_except == EXCEPT_LOAD_PAGE_FAULT  ||
+		xm_except == EXCEPT_STORE_PAGE_FAULT
+	);
+
+	hazard3_mmu_tlb #(
+		.NUM_ENTRIES (32),
+		.IDX_W       (5)
+	) mmu_tlb_u (
+		.clk            (clk),
+		.rst_n          (rst_n),
+
+		.csr_addr       (x_mmu_cfg_addr),
+		.csr_wen        (x_mmu_cfg_wen),
+		.csr_wdata      (x_mmu_cfg_wdata),
+		.csr_rdata      (x_mmu_cfg_rdata),
+
+		.fault_commit   (m_mmu_fault_commit),
+		.fault_va       (xm_mtval),
+		.fault_reason   (xm_tlb_reason),
+		.fault_is_write (xm_tlb_is_write),
+		.fault_is_exec  (xm_tlb_is_exec),
+		.fault_was_user (xm_tlb_was_user),
+
+		.i_va           (f_va_i),
+		.i_m_mode       (f_priv_i || debug_mode),
+		.i_req          (f_i_req),
+		.i_miss_ack     (f_i_miss_ack),
+		.i_pa           (f_pa_i),
+		.i_fault        (f_i_fault_raw),
+		.i_reason       (f_i_reason),
+		.i_stall        (f_i_stall),
+
+		.d_va           (x_va_d),
+		.d_m_mode       (x_mmode_loadstore || debug_mode),
+		.d_write        (bus_hwrite_d || d_memop_is_amo),
+		.d_req          (x_d_tlb_req),
+		.d_consume      (x_d_tlb_consume),
+		.d_abort        (x_d_tlb_abort),
+		.d_pa           (x_pa_d),
+		.d_fault        (x_d_fault_raw),
+		.d_reason       (x_d_reason),
+		.d_stall        (x_d_tlb_stall),
+
+		.tlb_busy       (x_tlb_busy)
+	);
+
+	wire i_real_aph_fire = bus_aph_req_i && bus_aph_ready_i;
+	wire i_real_dph_done = (i_real_dph_pending != 2'd0) && bus_dph_ready_i;
+
+	always @ (posedge clk or negedge rst_n) begin
+		if (!rst_n) begin
+			i_aph_locked       <= 1'b0;
+			i_aph_addr_q       <= {W_ADDR{1'b0}};
+			i_real_dph_pending <= 2'd0;
+			i_syn_dph_pending  <= 1'b0;
+			i_syn_reason_q     <= 4'd0;
+		end else begin
+			if (!i_aph_locked && bus_aph_req_i && !bus_aph_ready_i) begin
+				i_aph_locked <= 1'b1;
+				i_aph_addr_q <= bus_haddr_i;
+			end else if (i_aph_locked && bus_aph_ready_i) begin
+				i_aph_locked <= 1'b0;
+			end
+
+			i_real_dph_pending <= i_real_dph_pending + {1'b0, i_real_aph_fire} - {1'b0, i_real_dph_done};
+			if (f_i_miss_ack) begin
+				i_syn_dph_pending <= 1'b1;
+				i_syn_reason_q    <= f_i_reason;
+			end else begin
+				i_syn_dph_pending <= 1'b0;
+			end
+		end
+	end
+
+	assign bus_haddr_i        = i_aph_locked ? i_aph_addr_q : (debug_mode ? f_va_i : f_pa_i);
+	assign bus_aph_req_i      = i_aph_locked || (f_aph_req_i && !f_i_stall && !f_i_fault && !i_syn_dph_pending);
+	assign f_aph_rdy_i        = i_aph_locked ? bus_aph_ready_i :
+	                            f_i_stall    ? 1'b0 :
+	                            f_i_fault    ? (i_real_dph_pending == 2'd0 && !i_syn_dph_pending) :
+	                                           (bus_aph_ready_i && !i_syn_dph_pending);
+	assign f_dph_rdy_i        = i_syn_dph_pending ? 1'b1  : bus_dph_ready_i;
+	assign f_rdata_i          = i_syn_dph_pending ? 32'd0 : bus_rdata_i;
+	assign f_dph_err_i        = i_syn_dph_pending ? 1'b0  : bus_dph_err_i;
+	assign f_dph_pgfault_i    = i_syn_dph_pending;
+	assign f_dph_tlb_reason_i = i_syn_reason_q;
+
+end else begin: no_mmu_tlb
+
+	assign f_pa_i               = f_va_i;
+	assign f_i_fault            = 1'b0;
+	assign f_i_reason           = 4'd0;
+	assign f_i_stall            = 1'b0;
+	assign x_pa_d               = x_va_d;
+	assign x_d_fault            = 1'b0;
+	assign x_d_reason           = 4'd0;
+	assign x_d_tlb_stall        = 1'b0;
+	assign x_tlb_busy           = 1'b0;
+	assign x_loadstore_tlb_fail = 1'b0;
+	assign x_mmu_cfg_rdata      = 32'd0;
+	assign m_mmu_fault_commit   = 1'b0;
+
+	assign bus_haddr_i          = f_va_i;
+	assign bus_aph_req_i        = f_aph_req_i;
+	assign f_aph_rdy_i          = bus_aph_ready_i;
+	assign f_rdata_i            = bus_rdata_i;
+	assign f_dph_err_i          = bus_dph_err_i;
+	assign f_dph_pgfault_i      = 1'b0;
+	assign f_dph_tlb_reason_i   = 4'd0;
+	assign f_dph_rdy_i          = bus_dph_ready_i;
+
+end
+endgenerate
+
 // Triggers
 
 wire [11:0]       x_trig_cfg_addr;
@@ -1110,18 +1319,44 @@ end
 
 wire [W_ADDR-1:0] m_exception_return_addr;
 
+wire x_tlb_amo_fail = |EXTENSION_A && x_amo_phase == 3'h4 && x_amo_tlb_fail_q;
+
 wire [W_EXCEPT-1:0] x_except =
-	x_trig_break                                             ? EXCEPT_EBREAK         :
-	x_jump_req_unchecked && x_jump_misaligned                ? EXCEPT_INSTR_MISALIGN :
-	x_csr_illegal_access                                     ? EXCEPT_INSTR_ILLEGAL  :
-	|EXTENSION_A && x_unaligned_addr &&  d_memop_is_amo      ? EXCEPT_STORE_ALIGN    :
-	|EXTENSION_A && x_amo_phase == 3'h4 && x_unaligned_addr  ? EXCEPT_STORE_ALIGN    :
-	|EXTENSION_A && x_amo_phase == 3'h4                      ? EXCEPT_STORE_FAULT    :
-	x_unaligned_addr &&  x_memop_write                       ? EXCEPT_STORE_ALIGN    :
-	x_unaligned_addr && !x_memop_write                       ? EXCEPT_LOAD_ALIGN     :
-	x_loadstore_pmp_fail && (d_memop_is_amo || bus_hwrite_d) ? EXCEPT_STORE_FAULT    :
-	x_loadstore_pmp_fail                                     ? EXCEPT_LOAD_FAULT     :
-	x_csr_write_is_fetch_ordered                             ? EXCEPT_REFETCH        : d_except;
+	x_trig_break                                             ? EXCEPT_EBREAK           :
+	x_jump_req_unchecked && x_jump_misaligned                ? EXCEPT_INSTR_MISALIGN   :
+	x_csr_illegal_access                                     ? EXCEPT_INSTR_ILLEGAL    :
+	|EXTENSION_A && x_unaligned_addr &&  d_memop_is_amo      ? EXCEPT_STORE_ALIGN      :
+	|EXTENSION_A && x_amo_phase == 3'h4 && x_unaligned_addr  ? EXCEPT_STORE_ALIGN      :
+	x_tlb_amo_fail                                           ? EXCEPT_STORE_PAGE_FAULT :
+	|EXTENSION_A && x_amo_phase == 3'h4                      ? EXCEPT_STORE_FAULT      :
+	x_unaligned_addr &&  x_memop_write                       ? EXCEPT_STORE_ALIGN      :
+	x_unaligned_addr && !x_memop_write                       ? EXCEPT_LOAD_ALIGN       :
+	x_loadstore_tlb_fail && (d_memop_is_amo || bus_hwrite_d) ? EXCEPT_STORE_PAGE_FAULT :
+	x_loadstore_tlb_fail                                     ? EXCEPT_LOAD_PAGE_FAULT  :
+	x_loadstore_pmp_fail && (d_memop_is_amo || bus_hwrite_d) ? EXCEPT_STORE_FAULT      :
+	x_loadstore_pmp_fail                                     ? EXCEPT_LOAD_FAULT       :
+	x_csr_write_is_fetch_ordered                             ? EXCEPT_REFETCH          : d_except;
+
+wire [W_DATA-1:0] x_mtval_nxt =
+	(x_except == EXCEPT_INSTR_PAGE_FAULT) ? (fd_cir_pgfault[0] ? d_pc : (d_pc + 32'd2)) :
+	(x_except == EXCEPT_INSTR_FAULT)      ? (fd_cir_err[0]     ? d_pc : (d_pc + 32'd2)) :
+	(x_except == EXCEPT_INSTR_MISALIGN)   ? x_jump_target                                :
+	(x_except == EXCEPT_INSTR_ILLEGAL)    ? (fd_cir_is_32bit   ? fd_cir : {16'd0, fd_cir_raw[15:0]}) :
+	(x_except == EXCEPT_EBREAK)           ? d_pc                                         :
+	(x_except == EXCEPT_LOAD_ALIGN  || x_except == EXCEPT_STORE_ALIGN ||
+	 x_except == EXCEPT_LOAD_FAULT  || x_except == EXCEPT_STORE_FAULT ||
+	 x_except == EXCEPT_LOAD_PAGE_FAULT || x_except == EXCEPT_STORE_PAGE_FAULT ||
+	 d_memop != MEMOP_NONE)               ? x_va_d                                       :
+	                                        {W_DATA{1'b0}};
+
+wire [3:0] x_tlb_reason_nxt =
+	(x_except == EXCEPT_INSTR_PAGE_FAULT) ? fd_cir_tlb_reason :
+	x_tlb_amo_fail                        ? x_amo_tlb_reason_q :
+	                                        x_d_reason;
+
+wire x_tlb_is_write_nxt = (x_except == EXCEPT_STORE_PAGE_FAULT);
+wire x_tlb_is_exec_nxt  = (x_except == EXCEPT_INSTR_PAGE_FAULT);
+wire x_tlb_was_user_nxt = (x_except == EXCEPT_INSTR_PAGE_FAULT) ? !x_mmode_execution : !x_mmode_loadstore;
 
 // If an instruction causes an exceptional condition we do not consider it to have retired.
 wire x_except_counts_as_retire =
@@ -1143,7 +1378,10 @@ wire m_delay_irq_entry = xm_delay_irq_entry_on_ls_stagex ||
 // Inhibit CSR read/write side effects; note most stage-X exception sources
 // are excluded as these only apply to CSR instructions.
 wire m_csr_access_mask_early = m_trap_enter_soon || fd_cir_break_any;
-wire m_csr_access_mask = m_csr_access_mask_early || x_stall;
+// CSR instructions (d_csr_ren/d_csr_wen) never execute alongside memops/fences/muldiv;
+// decoupling m_csr_stall from x_d_tlb_stall and bus_aph_req_d cuts X->CSR->MMU timing cascades.
+wire m_csr_stall = m_stall || x_stall_on_trap || x_stall_on_raw || x_tlb_busy;
+wire m_csr_access_mask = m_csr_access_mask_early || m_csr_stall;
 
 wire m_pwr_allow_clkgate;
 wire m_pwr_allow_power_down;
@@ -1200,6 +1438,7 @@ hazard3_csr #(
 	.loadstore_dphase_pending   (m_dphase_in_flight),
 	.delay_irq_entry            (m_delay_irq_entry || d_uninterruptible),
 	.mepc_in                    (m_exception_return_addr),
+	.mtval_in                   (xm_mtval),
 
 	.pwr_allow_clkgate          (m_pwr_allow_clkgate),
 	.pwr_allow_power_down       (m_pwr_allow_power_down),
@@ -1216,6 +1455,11 @@ hazard3_csr #(
 	.irq_timer                  (timer_irq),
 	.except                     (xm_except),
 	.except_to_d_mode           (xm_except_to_d_mode),
+
+	.mmu_cfg_addr               (x_mmu_cfg_addr),
+	.mmu_cfg_wen                (x_mmu_cfg_wen),
+	.mmu_cfg_wdata              (x_mmu_cfg_wdata),
+	.mmu_cfg_rdata              (x_mmu_cfg_rdata),
 
 	.pmp_cfg_addr               (x_pmp_cfg_addr),
 	.pmp_cfg_wen                (x_pmp_cfg_wen),
@@ -1259,6 +1503,11 @@ always @ (posedge clk or negedge rst_n) begin
 		xm_rs2 <= {W_REGADDR{1'b0}};
 		xm_rd <= {W_REGADDR{1'b0}};
 		xm_no_pc_increment <= 1'b0;
+		xm_mtval <= {W_DATA{1'b0}};
+		xm_tlb_reason <= 4'd0;
+		xm_tlb_is_write <= 1'b0;
+		xm_tlb_is_exec <= 1'b0;
+		xm_tlb_was_user <= 1'b0;
 	end else begin
 		unblock_out <= 1'b0;
 		if (!m_stall) begin
@@ -1274,6 +1523,11 @@ always @ (posedge clk or negedge rst_n) begin
 			xm_sleep_wfi        <= x_except == EXCEPT_NONE && d_sleep_wfi;
 			xm_sleep_block      <= x_except == EXCEPT_NONE && d_sleep_block;
 			unblock_out         <= x_except == EXCEPT_NONE && d_sleep_unblock;
+			xm_mtval            <= x_mtval_nxt;
+			xm_tlb_reason       <= x_tlb_reason_nxt;
+			xm_tlb_is_write     <= x_tlb_is_write_nxt;
+			xm_tlb_is_exec      <= x_tlb_is_exec_nxt;
+			xm_tlb_was_user     <= x_tlb_was_user_nxt;
 			// Note the d_starved term is required because it is possible
 			// (e.g. PMP X permission fail) to except when the frontend is
 			// starved, and we get a bad mepc if we let this jump ahead:
@@ -1286,6 +1540,11 @@ always @ (posedge clk or negedge rst_n) begin
 				xm_sleep_wfi        <= 1'b0;
 				xm_sleep_block      <= 1'b0;
 				unblock_out         <= 1'b0;
+				xm_mtval            <= {W_DATA{1'b0}};
+				xm_tlb_reason       <= 4'd0;
+				xm_tlb_is_write     <= 1'b0;
+				xm_tlb_is_exec      <= 1'b0;
+				xm_tlb_was_user     <= 1'b0;
 			end
 		end else if (bus_dph_err_d) begin
 			// First phase of 2-phase AHB5 error response. Pass the exception along on

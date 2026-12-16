@@ -86,6 +86,7 @@ module hazard3_csr #(
 	// be issued (e.g. waiting for wake from wfi state).
 	input  wire                delay_irq_entry,
 	input  wire [XLEN-1:0]     mepc_in,
+	input  wire [XLEN-1:0]     mtval_in,
 
 	// Power control signalling
 	output wire                pwr_allow_clkgate,
@@ -106,6 +107,12 @@ module hazard3_csr #(
 	input  wire [NUM_IRQS-1:0] irq,
 	input  wire                irq_software,
 	input  wire                irq_timer,
+
+	// MMU TLB config interface
+	output wire [11:0]         mmu_cfg_addr,
+	output reg                 mmu_cfg_wen,
+	output wire [W_DATA-1:0]   mmu_cfg_wdata,
+	input  wire [W_DATA-1:0]   mmu_cfg_rdata,
 
 	// PMP config interface
 	output wire [11:0]         pmp_cfg_addr,
@@ -370,6 +377,21 @@ always @ (posedge clk or negedge rst_n) begin
 			mcause_code <= mcause_code_next;
 		end else if (wen_m_mode && addr == MCAUSE) begin
 			{mcause_irq, mcause_code} <= {wdata_update[31], wdata_update[3:0]};
+		end
+	end
+end
+
+reg [XLEN-1:0] mtval;
+always @ (posedge clk or negedge rst_n) begin
+	if (!rst_n) begin
+		mtval <= X0;
+	end else if (!CSR_M_TRAP) begin
+		mtval <= X0;
+	end else begin
+		if (trapreg_update_enter) begin
+			mtval <= trap_is_irq ? X0 : mtval_in;
+		end else if (wen_m_mode && addr == MTVAL) begin
+			mtval <= wdata_update;
 		end
 	end
 end
@@ -740,6 +762,7 @@ wire match_uro = U_MODE && !wen_soon;
 always @ (*) begin
 	decode_match = 1'b0;
 	rdata = {XLEN{1'b0}};
+	mmu_cfg_wen = 1'b0;
 	pmp_cfg_wen = 1'b0;
 	trig_cfg_wen = 1'b0;
 	case (addr)
@@ -843,7 +866,7 @@ always @ (*) begin
 
 	MTVAL: if (CSR_M_TRAP) begin
 		decode_match = match_mrw;
-		// Hardwired to 0
+		rdata = mtval;
 	end
 
 	MIE: if (CSR_M_TRAP) begin
@@ -1265,6 +1288,19 @@ always @ (*) begin
 		rdata = h3misa_rdata;
 	end
 
+	MTLB_INDEX,
+	MTLB_RANDOM,
+	MTLB_WIRED,
+	MTLB_ENTRYHI,
+	MTLB_ENTRYLO,
+	MTLB_CMD,
+	MTLB_CTRL,
+	MTLB_STATUS: if (MMU_TLB != 0) begin
+		decode_match = match_mrw;
+		mmu_cfg_wen  = match_mrw && wen;
+		rdata        = mmu_cfg_rdata;
+	end
+
 	default: begin end
 	endcase
 end
@@ -1273,6 +1309,7 @@ assign illegal = (wen_soon || ren_soon) && !decode_match;
 
 // Trigger refetch of sequentially-next instructions on certain CSR updates:
 assign write_is_fetch_ordered = wen_raw && !debug_mode && (
+	(MMU_TLB       > 0 && (addr == MTLB_CMD || addr == MTLB_CTRL || addr == MTLB_ENTRYHI)) ||
 	(PMP_REGIONS   > 0 && addr >= PMPADDR0 && addr <= PMPADDR15) ||
 	(PMP_REGIONS   > 0 && addr >= PMPCFG0  && addr <= PMPCFG3  ) ||
 	(DEBUG_SUPPORT > 0 && addr == TDATA1                       ) ||
@@ -1491,7 +1528,7 @@ assign trap_enter_soon = trap_enter_vld || (
 );
 
 assign mcause_irq_next = !exception_req_any;
-assign mcause_code_next = exception_req_any ? except : mcause_irq_num;
+assign mcause_code_next = exception_req_any ? except[3:0] : mcause_irq_num;
 
 // Report trap entry to trigger unit
 assign trig_event_exception = |DEBUG_SUPPORT && trapreg_update_enter && !trap_is_irq;
@@ -1500,6 +1537,9 @@ assign trig_event_trap_cause = {4{|DEBUG_SUPPORT}} & mcause_code_next;
 
 // ----------------------------------------------------------------------------
 // Privilege state outputs
+
+assign mmu_cfg_addr = addr;
+assign mmu_cfg_wdata = wdata_update;
 
 assign pmp_cfg_addr = addr;
 assign pmp_cfg_wdata = wdata_update;

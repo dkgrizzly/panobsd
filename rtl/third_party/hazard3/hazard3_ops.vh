@@ -92,25 +92,26 @@ localparam CSR_WTYPE_C    = 2'h2;
 // instructions in the pipeline. These are speculative and can be flushed on
 // e.g. branch mispredict. These mostly align with mcause values.
 
-localparam EXCEPT_NONE           = 4'hf;
+localparam EXCEPT_NONE           = 5'h1f;
 
-localparam EXCEPT_INSTR_MISALIGN = 4'h0;
-localparam EXCEPT_INSTR_FAULT    = 4'h1;
-localparam EXCEPT_INSTR_ILLEGAL  = 4'h2;
-localparam EXCEPT_EBREAK         = 4'h3;
-localparam EXCEPT_LOAD_ALIGN     = 4'h4;
-localparam EXCEPT_LOAD_FAULT     = 4'h5;
-localparam EXCEPT_STORE_ALIGN    = 4'h6;
-localparam EXCEPT_STORE_FAULT    = 4'h7;
-localparam EXCEPT_ECALL_U        = 4'h8;
+localparam EXCEPT_INSTR_MISALIGN   = 5'h00;
+localparam EXCEPT_INSTR_FAULT      = 5'h01;
+localparam EXCEPT_INSTR_ILLEGAL    = 5'h02;
+localparam EXCEPT_EBREAK           = 5'h03;
+localparam EXCEPT_LOAD_ALIGN       = 5'h04;
+localparam EXCEPT_LOAD_FAULT       = 5'h05;
+localparam EXCEPT_STORE_ALIGN      = 5'h06;
+localparam EXCEPT_STORE_FAULT      = 5'h07;
+localparam EXCEPT_ECALL_U          = 5'h08;
 // MRET, Return from M-mode: not really an exception, but handled like one
-localparam EXCEPT_MRET           = 4'ha;
-localparam EXCEPT_ECALL_M        = 4'hb;
-// spare: c
-// spare: d
+localparam EXCEPT_MRET             = 5'h1a;
+localparam EXCEPT_ECALL_M          = 5'h0b;
+localparam EXCEPT_INSTR_PAGE_FAULT = 5'h0c;
+localparam EXCEPT_LOAD_PAGE_FAULT  = 5'h0d;
+localparam EXCEPT_STORE_PAGE_FAULT = 5'h0f;
 // REFETCH: flush and refetch sequentially-following instructions, e.g. on
 // executing fence.i. Jumps from stage 3 to get ordering against L/S dphase.
-localparam EXCEPT_REFETCH        = 4'he;
+localparam EXCEPT_REFETCH          = 5'h1e;
 
 // Operations for M extension (these are just instr[14:12])
 

@@ -104,7 +104,8 @@ module video_scanout #(
     // =========================================================================
     // Reset & Control Synchronizers into pix_clk
     // =========================================================================
-    (* ASYNC_REG = "TRUE" *) reg rst_p_s0 = 1'b0, rst_p_s1 = 1'b0;
+    (* ASYNC_REG = "TRUE" *) reg rst_p_s0 = 1'b0;
+    (* ASYNC_REG = "TRUE", max_fanout = "128" *) reg rst_p_s1 = 1'b0;
     (* ASYNC_REG = "TRUE" *) reg en_p_s0  = 1'b0, en_p_s1  = 1'b0;
     (* KEEP = "TRUE" *)      reg en_p_q   = 1'b0;
     always @(posedge pix_clk or negedge rst_n) begin
