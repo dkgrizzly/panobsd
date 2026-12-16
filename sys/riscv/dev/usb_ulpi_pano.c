@@ -763,6 +763,30 @@ ulpi_alloc_slot(void)
 static void ulpi_enum_dev __P((u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int depth));
 
 static void
+ulpi_reset_and_enum_port(const struct ulpi_usb_dev *hub, u_int8_t p,
+    u_int16_t ps, int depth)
+{
+    u_int8_t pst[4] = {0, 0, 0, 0};
+    int t;
+
+    (void)ulpi_ctrl_xfer(hub, 0x23u, 0x01u, 16u, p, NULL, 0u);
+    (void)ulpi_ctrl_xfer(hub, 0x23u, 0x03u, 4u, p, NULL, 0u);
+    ulpi_delay_ms(50u);
+    for (t = 0; t < 15; t++) {
+        if (ulpi_ctrl_xfer(hub, 0xA3u, 0x00u, 0u, p, pst, 4u) >= 4) {
+            ps = (u_int16_t)pst[0] | ((u_int16_t)pst[1] << 8);
+            if ((ps & (1u << 4)) == 0u && (ps & (1u << 1)) != 0u)
+                break;
+        }
+        ulpi_delay_ms(5u);
+    }
+    (void)ulpi_ctrl_xfer(hub, 0x23u, 0x01u, 20u, p, NULL, 0u);
+    ulpi_delay_ms(20u);
+    ulpi_enum_dev((ps & (1u << 9)) ? USB_SPEED_LOW : USB_SPEED_FULL,
+        hub->addr, p, depth);
+}
+
+static void
 ulpi_enum_dev(u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int depth)
 {
     int idx;
@@ -912,27 +936,12 @@ ulpi_enum_dev(u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int de
         for (p = 1u; p <= nports; p++) {
             u_int8_t pst[4] = {0, 0, 0, 0};
             u_int16_t ps;
-            int t;
             if (ulpi_ctrl_xfer(dev, 0xA3u, 0x00u, 0u, p, pst, 4u) < 4)
                 continue;
             ps = (u_int16_t)pst[0] | ((u_int16_t)pst[1] << 8);
             if ((ps & 1u) == 0u)
                 continue;
-            (void)ulpi_ctrl_xfer(dev, 0x23u, 0x01u, 16u, p, NULL, 0u);
-            (void)ulpi_ctrl_xfer(dev, 0x23u, 0x03u, 4u, p, NULL, 0u);
-            ulpi_delay_ms(50u);
-            for (t = 0; t < 15; t++) {
-                if (ulpi_ctrl_xfer(dev, 0xA3u, 0x00u, 0u, p, pst, 4u) >= 4) {
-                    ps = (u_int16_t)pst[0] | ((u_int16_t)pst[1] << 8);
-                    if ((ps & (1u << 4)) == 0u && (ps & (1u << 1)) != 0u)
-                        break;
-                }
-                ulpi_delay_ms(5u);
-            }
-            (void)ulpi_ctrl_xfer(dev, 0x23u, 0x01u, 20u, p, NULL, 0u);
-            ulpi_delay_ms(20u);
-            ulpi_enum_dev((ps & (1u << 9)) ? USB_SPEED_LOW : USB_SPEED_FULL,
-                dev->addr, p, depth + 1);
+            ulpi_reset_and_enum_port(dev, p, ps, depth + 1);
         }
     }
     return;
@@ -1035,6 +1044,90 @@ ulpi_pano_attach(int unit)
     printf("ulpi0 at 0x%08x irq 3 (PHY 0x%04x)\n", PANO_ULPI_BASE,
         ((vid_hi & 0xFF) << 8) | (vid_lo & 0xFF));
     timeout(ulpi_poll_tick, NULL, 2);
+}
+
+static int
+ulpi_find_child(u_int8_t parent_addr, u_int8_t port)
+{
+    int i;
+    for (i = 0; i < (int)USB_MAX_DEVS; i++) {
+        if (usb_devs[i].addr != 0u &&
+            usb_devs[i].parent_addr == parent_addr &&
+            usb_devs[i].parent_port == port)
+            return i;
+    }
+    return -1;
+}
+
+static void
+ulpi_detach_subtree(int idx)
+{
+    u_int8_t addr;
+    int c, u;
+
+    if (idx < 0 || idx >= (int)USB_MAX_DEVS || usb_devs[idx].addr == 0u)
+        return;
+
+    addr = usb_devs[idx].addr;
+    for (c = 0; c < (int)USB_MAX_DEVS; c++) {
+        if (c != idx && usb_devs[c].addr != 0u &&
+            usb_devs[c].parent_addr == addr)
+            ulpi_detach_subtree(c);
+    }
+    for (u = 0; u < 2; u++) {
+        if (ulpi_msc_slots[u] == idx)
+            ulpi_msc_slots[u] = -1;
+    }
+    bzero(&usb_devs[idx], sizeof(usb_devs[idx]));
+}
+
+int
+ulpi_msc_rescan(void)
+{
+    int i, s, count = 0;
+
+    if (!ulpi_host_online)
+        return -1;
+
+    s = spltty();
+    ulpi_io_busy = 1;
+    splx(s);
+
+    for (i = 0; i < (int)USB_MAX_DEVS; i++) {
+        const struct ulpi_usb_dev *hub = &usb_devs[i];
+        u_int8_t p;
+
+        if (hub->addr == 0u || !hub->is_hub || hub->hub_ports == 0u)
+            continue;
+
+        for (p = 1u; p <= hub->hub_ports; p++) {
+            u_int8_t pst[4] = {0, 0, 0, 0};
+            u_int16_t ps;
+            int child;
+
+            if (ulpi_ctrl_xfer(hub, 0xA3u, 0x00u, 0u, p, pst, 4u) < 4)
+                continue;
+            ps = (u_int16_t)pst[0] | ((u_int16_t)pst[1] << 8);
+            child = ulpi_find_child(hub->addr, p);
+
+            if ((ps & 1u) == 0u) {
+                if (child >= 0)
+                    ulpi_detach_subtree(child);
+            } else if (child < 0) {
+                ulpi_reset_and_enum_port(hub, p, ps, 1);
+            }
+        }
+    }
+
+    s = spltty();
+    ulpi_io_busy = 0;
+    splx(s);
+
+    for (i = 0; i < 2; i++) {
+        if (ulpi_msc_slots[i] >= 0)
+            count++;
+    }
+    return count;
 }
 
 int

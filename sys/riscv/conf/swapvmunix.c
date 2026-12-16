@@ -9,6 +9,7 @@
 dev_t   rootdev = makedev(0, 0);    /* md0a */
 dev_t   dumpdev = NODEV;
 int     nswap = 0;
+char    root_devname[32] = "/dev/md0a";
 
 struct swdevt swdevt[] = {
     { makedev(0, 1), 0, 0 },    /* md0b or sd0 swap */
@@ -65,10 +66,13 @@ setconf(void)
                 part = 0;
             if (sd_unit_present(0)) {
                 rootdev = makedev(2, part);
-                if (part > 0)
+                if (part > 0) {
+                    sprintf(root_devname, "/dev/sd0%c", 'a' + part - 1);
                     printf("root on sd0%c\n", 'a' + part - 1);
-                else
+                } else {
+                    sprintf(root_devname, "/dev/sd0");
                     printf("root on sd0\n");
+                }
             } else {
                 printf("root=sd0 requested but not present, falling back to md0a\n");
             }

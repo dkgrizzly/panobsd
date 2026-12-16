@@ -397,6 +397,14 @@ $(eval $(call PROG_RULE,usr/libexec/telnetd,userland/telnetd_min.c))
 $(eval $(call PROG_RULE,usr/bin/nettest,userland/nettest.c))
 $(eval $(call PROG_RULE,sbin/swapon,sbin/swapon/swapon.c))
 $(eval $(call PROG_RULE,usr/bin/sdtest,userland/sdtest.c))
+$(eval $(call PROG_RULE,usr/bin/bootargs,userland/bootargs.c))
+$(eval $(call PROG_RULE,sbin/fdisk,userland/fdisk.c))
+$(eval $(call PROG_RULE,bin/test,bin/test/test.c bin/test/operators.c))
+
+$(ROOTFS)/sbin/fsck: $(TOPDIR)/userland/fsck.sh
+	@mkdir -p $(dir $@)
+	cp $< $@
+	chmod 0755 $@
 
 $(ROOTFS)/bin/df: $(TOPDIR)/bin/df/df.c $(TOPDIR)/sbin/mount/vfslist.c $(CRT0_O) $(LIBUTIL_A) $(LIBC_A) $(LDSCRIPT)
 	@mkdir -p $(dir $@) $(UBUILD)/progs/df
@@ -494,8 +502,12 @@ USERLAND_BINS := \
 	$(ROOTFS)/sbin/umount \
 	$(ROOTFS)/sbin/newfs \
 	$(ROOTFS)/sbin/fsck_ffs \
+	$(ROOTFS)/sbin/fsck \
+	$(ROOTFS)/sbin/fdisk \
 	$(ROOTFS)/sbin/swapon \
-	$(ROOTFS)/usr/bin/sdtest
+	$(ROOTFS)/usr/bin/sdtest \
+	$(ROOTFS)/usr/bin/bootargs \
+	$(ROOTFS)/bin/test
 
 .PHONY: all libc userland clean-userland
 all: userland

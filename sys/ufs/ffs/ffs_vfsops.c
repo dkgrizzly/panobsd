@@ -99,7 +99,15 @@ ffs_mountroot()
         printf("ffs_mountroot: can't setup bdevvp's");
         return (error);
     }
+#ifdef __riscv
+    {
+        extern char root_devname[];
+        const char *rname = (root_devname[0] != '\0') ? root_devname : "root_device";
+        error = vfs_rootmountalloc("ufs", (char *)rname, &mp);
+    }
+#else
     error = vfs_rootmountalloc("ufs", "root_device", &mp);
+#endif
     if (error)
         return (error);
     error = ffs_mountfs(rootvp, mp, p);

@@ -51,12 +51,14 @@ extern int want_resched;
 
 #define CPU_CONSDEV     1
 #define CPU_NLIST       2
-#define CPU_MAXID       3
+#define CPU_BOOTARGS    3
+#define CPU_MAXID       4
 
 #define CTL_MACHDEP_NAMES { \
     { 0, 0 }, \
     { "console_device", CTLTYPE_STRUCT }, \
     { "nlist", CTLTYPE_STRUCT }, \
+    { "bootargs", CTLTYPE_STRING }, \
 }
 
 #ifdef KERNEL

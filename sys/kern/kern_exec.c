@@ -167,11 +167,11 @@ copyargs (uap, hdr, framebuf, framesz)
                 return rv;
         }
 
-        rv = countstr(SCARG(uap, path), framebuf, &argc, &arglen);
+        rv = countinstr(SCARG(uap, path), framebuf, &argc, &arglen);
         if (rv)
             return rv;
 
-        if (vectp)
+        if (vectp && fuword(vectp) != 0)
             vectp++;
     }
 
@@ -243,11 +243,11 @@ copyargs (uap, hdr, framebuf, framesz)
         }
 
         *argp++ = user_stringp + arglen;
-        rv = countstr(SCARG(uap, path), stringp + arglen, &argc, &arglen);
+        rv = countinstr(SCARG(uap, path), stringp + arglen, &argc, &arglen);
         if (rv)
             return rv;
 
-        if (vectp)
+        if (vectp && fuword(vectp) != 0)
             vectp++;
     }
 
@@ -316,7 +316,7 @@ getheader(p, ndp, file_size, hdr)
     } exdata;
     struct elf_phdr segment[2];
 
-    exdata.ex_shell[0] = '\0';  /* for zero length files */
+    bzero(&exdata, sizeof(exdata)); /* for short or zero length files */
 
     rv = vn_rdwr(UIO_READ, ndp->ni_vp, (caddr_t)&exdata, sizeof(exdata),
         0, UIO_SYSSPACE, IO_NODELOCKED, p->p_ucred, &amt, p);
@@ -502,9 +502,9 @@ execve(p, uap, retval)
      */
     ndp = &nd;
     hdr.indir = 0;
-again:
     NDINIT(ndp, LOOKUP, LOCKLEAF | FOLLOW | SAVENAME, UIO_USERSPACE,
         SCARG(uap, path), p);
+again:
 
     /* is it there? */
     rv = namei(ndp);
@@ -543,6 +543,8 @@ again:
         goto exec_fail;
     if (rv < 0) {
         FREE(ndp->ni_cnd.cn_pnbuf, M_NAMEI);
+        NDINIT(ndp, LOOKUP, LOCKLEAF | FOLLOW | SAVENAME, UIO_SYSSPACE,
+            hdr.shellname, p);
         goto again;
     }
 

@@ -49,30 +49,24 @@ run_cmd(const char *path, char *const argv[])
 	return 0;
 }
 
-static void
-wr32le(u_int8_t *p, u_int32_t v)
-{
-	p[0] = (u_int8_t)(v & 0xFFu);
-	p[1] = (u_int8_t)((v >> 8) & 0xFFu);
-	p[2] = (u_int8_t)((v >> 16) & 0xFFu);
-	p[3] = (u_int8_t)(v >> 24);
-}
-
 int
 main(void)
 {
 	static const char payload[] = "PANOBSD_M6_FFS_PERSIST_OK\n";
-	u_int8_t mbr[512];
+	static const char rw_check[] = "RW_ROOT_OK\n";
 	struct diskpart dp;
 	u_int32_t sz = 512u * 1024u;
 	char rbuf[64];
 	int fd, n;
 
+	char *const fdisk_init_argv[] = {
+		"fdisk", "-i", "/dev/rsd1", NULL
+	};
 	char *const newfs_argv[] = {
 		"newfs", "-b", "4096", "-f", "4096", "/dev/rsd1a", NULL
 	};
 	char *const fsck_argv[] = {
-		"fsck_ffs", "-p", "/dev/rsd1a", NULL
+		"fsck", "-p", "/dev/rsd1a", NULL
 	};
 	char *const mount_argv[] = {
 		"mount", "/dev/sd1a", "/mnt", NULL
@@ -84,6 +78,32 @@ main(void)
 		"df", "/mnt", NULL
 	};
 
+	fd = open("/tmp/m6_rw_root.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0) {
+		printf("FAIL: create /tmp/m6_rw_root.txt errno=%d\n", errno);
+		return 1;
+	}
+	if (write(fd, rw_check, sizeof(rw_check) - 1) != (ssize_t)(sizeof(rw_check) - 1)) {
+		printf("FAIL: write /tmp/m6_rw_root.txt errno=%d\n", errno);
+		close(fd);
+		return 1;
+	}
+	close(fd);
+	fd = open("/tmp/m6_rw_root.txt", O_RDONLY);
+	if (fd < 0) {
+		printf("FAIL: reopen /tmp/m6_rw_root.txt errno=%d\n", errno);
+		return 1;
+	}
+	memset(rbuf, 0, sizeof(rbuf));
+	n = read(fd, rbuf, sizeof(rbuf) - 1);
+	close(fd);
+	(void)unlink("/tmp/m6_rw_root.txt");
+	if (n != (int)(sizeof(rw_check) - 1) ||
+	    memcmp(rbuf, rw_check, sizeof(rw_check) - 1) != 0) {
+		printf("FAIL: rw root mismatch n=%d\n", n);
+		return 1;
+	}
+
 	fd = open("/dev/rsd1", O_RDWR);
 	if (fd < 0) {
 		printf("FAIL: open /dev/rsd1 errno=%d\n", errno);
@@ -94,29 +114,10 @@ main(void)
 		close(fd);
 		return 1;
 	}
-
-	memset(mbr, 0, sizeof(mbr));
-	mbr[446 + 0] = DP_ACTIVE;
-	mbr[446 + 4] = PTYPE_BSDFFS;
-	wr32le(mbr + 446 + 8, 1u);
-	wr32le(mbr + 446 + 12, 1023u);
-	mbr[510] = 0x55u;
-	mbr[511] = 0xAAu;
-
-	if (lseek(fd, (off_t)0, SEEK_SET) != 0 ||
-	    write(fd, mbr, sizeof(mbr)) != (ssize_t)sizeof(mbr)) {
-		printf("FAIL: write MBR errno=%d\n", errno);
-		(void)ioctl(fd, SDIOC_MOCK_DETACH, 0);
-		close(fd);
-		return 1;
-	}
-	if (ioctl(fd, SDIOC_REPROBE, 0) < 0) {
-		printf("FAIL: SDIOC_REPROBE errno=%d\n", errno);
-		(void)ioctl(fd, SDIOC_MOCK_DETACH, 0);
-		close(fd);
-		return 1;
-	}
 	close(fd);
+
+	if (run_cmd("/sbin/fdisk", fdisk_init_argv) < 0)
+		goto cleanup;
 
 	fd = open("/dev/rsd1a", O_RDONLY);
 	if (fd < 0) {
@@ -138,7 +139,7 @@ main(void)
 
 	if (run_cmd("/sbin/newfs", newfs_argv) < 0)
 		goto cleanup;
-	if (run_cmd("/sbin/fsck_ffs", fsck_argv) < 0)
+	if (run_cmd("/sbin/fsck", fsck_argv) < 0)
 		goto cleanup;
 	if (run_cmd("/sbin/mount", mount_argv) < 0)
 		goto cleanup;

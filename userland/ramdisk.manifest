@@ -50,9 +50,17 @@ file /sbin/newfs
 mode 0755
 file /sbin/fsck_ffs
 mode 0755
+file /sbin/fsck
+mode 0755
+file /sbin/fdisk
+mode 0755
 file /sbin/swapon
 mode 0755
 file /usr/bin/sdtest
+mode 0755
+file /usr/bin/bootargs
+mode 0755
+file /bin/test
 mode 0755
 file /bin/sh
 mode 0755

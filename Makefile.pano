@@ -112,7 +112,7 @@ PV_GIT_REV     := $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo 00000
 PV_GIT_DIRTY   := $(shell git status --porcelain 2>/dev/null | grep -q . && echo 1 || echo 0)
 
 .PHONY: help check-tools check-licenses check-privacy rv32-check \
-        boot-rom panoboot mkspifs ufstool test-panoboot-host test-m2-verilator \
+        boot-rom panoboot mkspifs ufstool usb-root test-panoboot-host test-m2-verilator \
         test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator \
         test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 \
         test-m1-mmu test-m1-verilator test-panoflash soc-g2-synth soc-g2-bit \
@@ -127,6 +127,7 @@ help:
 	@echo "  make -f Makefile.pano boot-rom       - Build <=8 KB stage-1 Boot ROM (build/boot.bin & boot.hex)"
 	@echo "  make -f Makefile.pano panoboot       - Build stage-2 panoboot (build/panoboot.bin & panoboot.ptfw)"
 	@echo "  make -f Makefile.pano mkspifs        - Build host LittleFS /boot/ image builder (build/mkspifs)"
+	@echo "  make -f Makefile.pano usb-root       - Build bootable MBR+FFS USB image (build/panobsd_usb.img)"
 	@echo "  make -f Makefile.pano test-panoboot-host - Run ASan+UBSan panoboot unit tests"
 	@echo "  make -f Makefile.pano test-m2-verilator  - Run M2 Verilator two-stage boot verification"
 	@echo "  make -f Makefile.pano test-smoke-g2  - Run G2 smoke RTL simulation"
@@ -348,6 +349,13 @@ $(BUILD_DIR)/ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool userland userland/ram
 	$(BUILD_DIR)/ufstool --check $@
 
 ramdisk: $(BUILD_DIR)/ramdisk.fs
+
+usb-root: $(BUILD_DIR)/ramdisk.fs $(BUILD_DIR)/ufstool tools/mkusb_root.py
+	$(PYTHON) tools/mkusb_root.py \
+		--ufstool $(BUILD_DIR)/ufstool \
+		--manifest userland/ramdisk.manifest \
+		--rootfs $(BUILD_DIR)/rootfs \
+		--output $(BUILD_DIR)/panobsd_usb.img
 
 $(BUILD_DIR)/flash_m3_shell.hex: kernel $(BUILD_DIR)/panoboot.ptfw $(BUILD_DIR)/mkspifs $(BUILD_DIR)/ramdisk.fs tools/pack_fw.py
 	$(RV_PREFIX)strip -s -o $(BUILD_DIR)/vmunix.strip $(BUILD_DIR)/vmunix.elf

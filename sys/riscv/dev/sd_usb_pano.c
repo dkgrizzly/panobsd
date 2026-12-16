@@ -429,6 +429,40 @@ sd_probe_unit(int unit)
 	return 0;
 }
 
+static int
+sd_attach_unit(int unit)
+{
+	struct sd_softc *sc;
+	struct ulpi_msc_info info;
+	int dk, opens;
+
+	if (unit < 0 || unit >= NSD)
+		return -1;
+	if (ulpi_msc_get_info(unit, &info) != 0)
+		return -1;
+
+	sc = &sddrives[unit];
+	dk = sc->dkindex;
+	opens = sc->open;
+	bzero(sc, sizeof(*sc));
+	sc->dkindex = dk;
+	sc->open = opens;
+	sc->msc = info;
+	sc->is_mock = 0;
+
+	if (sd_probe_unit(unit) != 0) {
+		bzero(sc, sizeof(*sc));
+		sc->dkindex = -1;
+		sc->open = opens;
+		return -1;
+	}
+	if (sc->dkindex < 0 && dkn < DK_NDRIVE) {
+		sc->dkindex = dkn++;
+		dk_ndrive = dkn;
+	}
+	return 0;
+}
+
 void
 sd_pano_attach(int unused)
 {
@@ -437,22 +471,8 @@ sd_pano_attach(int unused)
 	(void)unused;
 	bzero(sddrives, sizeof(sddrives));
 	for (unit = 0; unit < NSD; unit++) {
-		struct sd_softc *sc = &sddrives[unit];
-		struct ulpi_msc_info info;
-
-		sc->dkindex = -1;
-		if (ulpi_msc_get_info(unit, &info) != 0)
-			continue;
-		sc->msc = info;
-		sc->is_mock = 0;
-		if (sd_probe_unit(unit) != 0) {
-			bzero(sc, sizeof(*sc));
-			continue;
-		}
-		if (dkn < DK_NDRIVE) {
-			sc->dkindex = dkn++;
-			dk_ndrive = dkn;
-		}
+		sddrives[unit].dkindex = -1;
+		(void)sd_attach_unit(unit);
 	}
 }
 
@@ -492,6 +512,11 @@ sdopen(dev_t dev, int flags, int mode, struct proc *p)
 	if (unit >= NSD || part > NPARTITIONS)
 		return ENXIO;
 	sc = &sddrives[unit];
+
+	if (unit == 0 && !sc->ready && !sc->is_mock) {
+		(void)ulpi_msc_rescan();
+		(void)sd_attach_unit(0);
+	}
 
 	if (!sc->ready) {
 		if (unit == 1 && part == RAWPART) {
@@ -656,6 +681,20 @@ sdioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p)
 		return 0;
 
 	case SDIOC_REPROBE:
+		if (unit == 0 && !sc->is_mock) {
+			struct ulpi_msc_info info;
+			(void)ulpi_msc_rescan();
+			if (ulpi_msc_get_info(0, &info) != 0) {
+				sc->ready = 0;
+				sc->attached = 0;
+				return ENXIO;
+			}
+			if (!sc->ready || info.dev_idx != sc->msc.dev_idx) {
+				if (sd_attach_unit(0) != 0)
+					return ENXIO;
+				return 0;
+			}
+		}
 		if (!sc->ready)
 			return ENXIO;
 		sd_read_label(unit, sc);

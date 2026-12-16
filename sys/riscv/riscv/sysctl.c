@@ -22,6 +22,7 @@
 #include <vm/vm.h>
 #include <sys/sysctl.h>
 #include <machine/cpu.h>
+#include <machine/bootinfo.h>
 
 extern dev_t cn_dev;
 
@@ -35,6 +36,9 @@ cpu_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp,
     switch (name[0]) {
     case CPU_CONSDEV:
         return sysctl_rdstruct(oldp, oldlenp, newp, &cn_dev, sizeof(cn_dev));
+    case CPU_BOOTARGS:
+        return sysctl_rdstring(oldp, oldlenp, newp,
+            bootinfo_valid ? bootinfo.bootargs : "");
     default:
         break;
     }

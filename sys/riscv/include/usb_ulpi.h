@@ -33,6 +33,7 @@ struct ulpi_msc_info {
 
 #ifdef KERNEL
 int ulpi_msc_get_info __P((int unit, struct ulpi_msc_info *out));
+int ulpi_msc_rescan __P((void));
 int ulpi_msc_ctrl_xfer __P((int unit, u_int8_t bmRequestType, u_int8_t bRequest,
     u_int16_t wValue, u_int16_t wIndex, void *data, u_int16_t wLength));
 int ulpi_msc_bulk_xfer __P((int unit, u_int8_t ep, int dir_in, u_int16_t mps,
