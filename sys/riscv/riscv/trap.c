@@ -101,7 +101,7 @@ apply_hw_ipl(int cpl)
 
     if (cpl < IPL_CLOCK)
         mie_val |= MIE_MTIE;
-    if (cpl < IPL_TTY)
+    if (cpl < IPL_NET)
         mie_val |= MIE_MEIE;
     asm volatile ("csrw mie, %0" : : "r"(mie_val));
 }
@@ -109,9 +109,11 @@ apply_hw_ipl(int cpl)
 static void
 dispatch_softirqs(void)
 {
+    int orig_cpl = cur_cpl;
+
     for (;;) {
         unsigned flags = irq_save_disable();
-        if (cur_cpl < IPL_SOFTNET && (softirq_pend & (1 << IPL_SOFTNET))) {
+        if (orig_cpl < IPL_SOFTNET && (softirq_pend & (1 << IPL_SOFTNET))) {
             softirq_pend &= ~(1 << IPL_SOFTNET);
             cur_cpl = IPL_SOFTNET;
             apply_hw_ipl(cur_cpl);
@@ -126,17 +128,27 @@ dispatch_softirqs(void)
                 ipintr();
             }
 #endif
+            irq_save_disable();
+            cur_cpl = orig_cpl;
+            apply_hw_ipl(orig_cpl);
+            irq_restore(flags);
             continue;
         }
-        if (cur_cpl < IPL_SOFTCLOCK && (softirq_pend & (1 << IPL_SOFTCLOCK))) {
+        if (orig_cpl < IPL_SOFTCLOCK && (softirq_pend & (1 << IPL_SOFTCLOCK))) {
             softirq_pend &= ~(1 << IPL_SOFTCLOCK);
             cur_cpl = IPL_SOFTCLOCK;
             apply_hw_ipl(cur_cpl);
             irq_enable();
             cnt.v_soft++;
             softclock();
+            irq_save_disable();
+            cur_cpl = orig_cpl;
+            apply_hw_ipl(orig_cpl);
+            irq_restore(flags);
             continue;
         }
+        cur_cpl = orig_cpl;
+        apply_hw_ipl(orig_cpl);
         irq_restore(flags);
         break;
     }
@@ -741,8 +753,8 @@ riscv_trap(int *tf, int from_user)
             apply_hw_ipl(IPL_CLOCK);
             handle_timer_irq(tf, from_user);
         } else if (mcause == MCAUSE_IRQ_EXT) {
-            cur_cpl = IPL_TTY;
-            apply_hw_ipl(IPL_TTY);
+            cur_cpl = IPL_IMP;
+            apply_hw_ipl(IPL_IMP);
             handle_ext_irq();
         }
         cur_cpl = saved_cpl;

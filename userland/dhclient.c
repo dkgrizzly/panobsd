@@ -119,6 +119,44 @@ get_mac_addr(int fd, const char *ifname, u_int8_t mac[6])
 static int
 if_set_zero_up(int fd, const char *ifname)
 {
+	struct ifaliasreq ifra;
+	struct ifreq ifr;
+	struct sockaddr_in *sin;
+
+	memset(&ifra, 0, sizeof(ifra));
+	strncpy(ifra.ifra_name, ifname, IFNAMSIZ - 1);
+
+	sin = (struct sockaddr_in *)&ifra.ifra_addr;
+	sin->sin_len = sizeof(*sin);
+	sin->sin_family = AF_INET;
+	sin->sin_addr.s_addr = htonl(INADDR_ANY);
+
+	sin = (struct sockaddr_in *)&ifra.ifra_mask;
+	sin->sin_len = sizeof(*sin);
+	sin->sin_family = AF_INET;
+	sin->sin_addr.s_addr = htonl(0xff000000u);
+
+	sin = (struct sockaddr_in *)&ifra.ifra_broadaddr;
+	sin->sin_len = sizeof(*sin);
+	sin->sin_family = AF_INET;
+	sin->sin_addr.s_addr = htonl(INADDR_BROADCAST);
+
+	if (ioctl(fd, SIOCAIFADDR, &ifra) < 0 && errno != EEXIST)
+		return -1;
+
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+	if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0)
+		return -1;
+	ifr.ifr_flags |= IFF_UP;
+	if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0)
+		return -1;
+	return 0;
+}
+
+static void
+if_del_zero(int fd, const char *ifname)
+{
 	struct ifreq ifr;
 	struct sockaddr_in *sin;
 
@@ -128,15 +166,43 @@ if_set_zero_up(int fd, const char *ifname)
 	sin->sin_len = sizeof(*sin);
 	sin->sin_family = AF_INET;
 	sin->sin_addr.s_addr = htonl(INADDR_ANY);
-	if (ioctl(fd, SIOCSIFADDR, &ifr) < 0 && errno != EEXIST)
+	(void)ioctl(fd, SIOCDIFADDR, &ifr);
+}
+
+static int
+route_bcast_host(int add)
+{
+	struct {
+		struct rt_msghdr rtm;
+		struct sockaddr_in dst;
+		struct sockaddr_in gw;
+	} msg;
+	int rfd, n;
+
+	rfd = socket(PF_ROUTE, SOCK_RAW, 0);
+	if (rfd < 0)
 		return -1;
 
-	memset(&ifr, 0, sizeof(ifr));
-	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
-	if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0)
-		return -1;
-	ifr.ifr_flags |= IFF_UP;
-	if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0)
+	memset(&msg, 0, sizeof(msg));
+	msg.rtm.rtm_msglen = sizeof(msg);
+	msg.rtm.rtm_version = RTM_VERSION;
+	msg.rtm.rtm_type = add ? RTM_ADD : RTM_DELETE;
+	msg.rtm.rtm_flags = RTF_UP | RTF_HOST | RTF_STATIC;
+	msg.rtm.rtm_addrs = RTA_DST | RTA_GATEWAY;
+	msg.rtm.rtm_pid = getpid();
+	msg.rtm.rtm_seq = 2;
+
+	msg.dst.sin_len = sizeof(msg.dst);
+	msg.dst.sin_family = AF_INET;
+	msg.dst.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+
+	msg.gw.sin_len = sizeof(msg.gw);
+	msg.gw.sin_family = AF_INET;
+	msg.gw.sin_addr.s_addr = htonl(INADDR_ANY);
+
+	n = write(rfd, &msg, sizeof(msg));
+	close(rfd);
+	if (n < 0 && (!add || errno != EEXIST))
 		return -1;
 	return 0;
 }
@@ -397,14 +463,18 @@ main(int argc, char **argv)
 		return 1;
 	}
 	if (if_set_zero_up(ctl_fd, ifname) < 0) {
-		perror("dhclient: SIOCSIFADDR/SIOCSIFFLAGS");
+		perror("dhclient: SIOCAIFADDR/SIOCSIFFLAGS 0.0.0.0");
 		close(ctl_fd);
 		return 1;
 	}
+	if (route_bcast_host(1) < 0)
+		perror("dhclient: RTM_ADD bcast");
 
 	s = socket(AF_INET, SOCK_DGRAM, 0);
 	if (s < 0) {
 		perror("dhclient: udp socket");
+		(void)route_bcast_host(0);
+		if_del_zero(ctl_fd, ifname);
 		close(ctl_fd);
 		return 1;
 	}
@@ -419,6 +489,8 @@ main(int argc, char **argv)
 	if (bind(s, (struct sockaddr *)&bind_sa, sizeof(bind_sa)) < 0) {
 		perror("dhclient: bind :68");
 		close(s);
+		(void)route_bcast_host(0);
+		if_del_zero(ctl_fd, ifname);
 		close(ctl_fd);
 		return 1;
 	}
@@ -438,7 +510,7 @@ main(int argc, char **argv)
 		build_dhcp_pkt(&tx_pkt, xid, mac, DHCPDISCOVER, 0, 0);
 		if (sendto(s, &tx_pkt, sizeof(tx_pkt), 0,
 		    (struct sockaddr *)&bcast_sa, sizeof(bcast_sa)) < 0) {
-			perror("dhclient: sendto DHCPDISCOVER");
+			fprintf(stderr, "dhclient: sendto DHCPDISCOVER failed (errno=%d)\n", errno);
 			break;
 		}
 		if (recv_dhcp_match(s, xid, mac, DHCPOFFER, &rx_pkt,
@@ -451,7 +523,7 @@ main(int argc, char **argv)
 		build_dhcp_pkt(&tx_pkt, xid, mac, DHCPREQUEST, yiaddr, srvid);
 		if (sendto(s, &tx_pkt, sizeof(tx_pkt), 0,
 		    (struct sockaddr *)&bcast_sa, sizeof(bcast_sa)) < 0) {
-			perror("dhclient: sendto DHCPREQUEST");
+			fprintf(stderr, "dhclient: sendto DHCPREQUEST failed (errno=%d)\n", errno);
 			break;
 		}
 		if (recv_dhcp_match(s, xid, mac, DHCPACK, &rx_pkt,
@@ -469,6 +541,8 @@ main(int argc, char **argv)
 	}
 
 	close(s);
+	(void)route_bcast_host(0);
+	if_del_zero(ctl_fd, ifname);
 	if (!got_ack || yiaddr == 0) {
 		fprintf(stderr, "dhclient: %s: no DHCPACK received\n", ifname);
 		close(ctl_fd);

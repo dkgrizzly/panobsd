@@ -166,6 +166,8 @@ pano_init(struct pano_softc *sc)
     int s = splimp();
 
     pano_sync_link(sc);
+    while (PANO_ETH_STATUS & PANO_ETH_STAT_RX_AVAIL)
+        PANO_ETH_RX_POP = 1u;
     ctrl = PANO_ETH_CTRL_RX_EN | PANO_ETH_CTRL_TX_EN | PANO_ETH_CTRL_IRQ_RX;
     if (sc->sc_mbps == 1000 || sc->sc_mbps == 0)
         ctrl |= PANO_ETH_CTRL_GMII;
@@ -369,8 +371,6 @@ if_pano_intr(int unit)
                 if (m->m_flags & M_EXT)
                     m->m_len = MCLBYTES;
             }
-            if (!top && pay_len < (u_int32_t)(m->m_len - 2))
-                m->m_data += 2;
             chunk = (pay_len < (u_int32_t)m->m_len) ? pay_len : (u_int32_t)m->m_len;
             bcopy(pano_rx_buf + off, mtod(m, caddr_t), chunk);
             m->m_len = (int)chunk;
