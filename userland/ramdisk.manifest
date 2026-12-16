@@ -18,12 +18,29 @@ mode 01777
 dir /var
 dir /var/run
 dir /var/log
+dir /mnt
 
 file /sbin/init
 mode 0755
 file /sbin/reboot
 mode 0755
 file /usr/libexec/getty
+mode 0755
+file /sbin/ifconfig
+mode 0755
+file /sbin/ping
+mode 0755
+file /sbin/mount
+mode 0755
+file /sbin/mount_nfs
+mode 0755
+file /sbin/route
+mode 0755
+file /sbin/dhclient
+mode 0755
+file /usr/libexec/telnetd
+mode 0755
+file /usr/bin/nettest
 mode 0755
 file /bin/sh
 mode 0755
@@ -67,6 +84,12 @@ mode 0644
 file /etc/profile
 mode 0644
 file /etc/termcap
+mode 0644
+file /etc/hosts
+mode 0644
+file /etc/protocols
+mode 0644
+file /etc/services
 mode 0644
 
 cdev /dev/console

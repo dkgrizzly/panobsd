@@ -1,0 +1,10 @@
+echo		7/tcp
+echo		7/udp
+telnet		23/tcp
+domain		53/udp
+bootps		67/udp
+bootpc		68/udp
+sunrpc		111/tcp
+sunrpc		111/udp
+nfs		2049/udp
+nfs		2049/tcp

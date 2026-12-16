@@ -26,20 +26,25 @@ ULDFLAGS := $(RVFLAGS) -nostdlib -static -Wl,-z,max-page-size=4096,-z,common-pag
 
 LIBC_A    := $(SYSROOT)/usr/lib/libc.a
 LIBUTIL_A := $(SYSROOT)/usr/lib/libutil.a
+LIBRPC_A  := $(SYSROOT)/usr/lib/librpc.a
 CRT0_O    := $(SYSROOT)/usr/lib/crt0.o
 
 # ---------------------------------------------------------------------------
 # Sysroot headers
 # ---------------------------------------------------------------------------
 $(SYSROOT)/.headers_stamp:
-	@mkdir -p $(SYSROOT)/usr/include $(SYSROOT)/usr/lib $(UBUILD)/obj
+	@mkdir -p $(SYSROOT)/usr/include $(SYSROOT)/usr/include/rpc $(SYSROOT)/usr/lib $(UBUILD)/obj
 	@ln -sfn $(TOPDIR)/sys/riscv/include $(SYSROOT)/usr/include/machine
 	@ln -sfn $(TOPDIR)/sys/sys $(SYSROOT)/usr/include/sys
 	@ln -sfn $(TOPDIR)/sys/vm $(SYSROOT)/usr/include/vm
 	@ln -sfn $(TOPDIR)/sys/ufs $(SYSROOT)/usr/include/ufs
 	@ln -sfn $(TOPDIR)/sys/net $(SYSROOT)/usr/include/net
 	@ln -sfn $(TOPDIR)/sys/netinet $(SYSROOT)/usr/include/netinet
+	@ln -sfn $(TOPDIR)/sys/nfs $(SYSROOT)/usr/include/nfs
 	@ln -sfn $(TOPDIR)/sys/miscfs $(SYSROOT)/usr/include/miscfs
+	@for f in $(TOPDIR)/lib/librpc/rpc/*.h; do \
+		ln -sfn $$f $(SYSROOT)/usr/include/rpc/$$(basename $$f); \
+	done
 	@for f in $(TOPDIR)/include/*; do \
 		b=$$(basename $$f); \
 		if [ "$$b" != "Makefile" ]; then ln -sfn $$f $(SYSROOT)/usr/include/$$b; fi; \
@@ -123,14 +128,37 @@ LIBC_DB_SRCS := \
 	$(wildcard $(TOPDIR)/lib/libc/db/recno/*.c)
 LIBC_NET_SRCS := \
 	$(TOPDIR)/lib/libc/riscv/net/htonl.c \
+	$(TOPDIR)/lib/libc/net/getaddrinfo.c \
+	$(TOPDIR)/lib/libc/net/gethostnamadr.c \
+	$(TOPDIR)/lib/libc/net/getnameinfo.c \
+	$(TOPDIR)/lib/libc/net/getnetbyaddr.c \
+	$(TOPDIR)/lib/libc/net/getnetbyname.c \
+	$(TOPDIR)/lib/libc/net/getnetent.c \
+	$(TOPDIR)/lib/libc/net/getproto.c \
+	$(TOPDIR)/lib/libc/net/getprotoent.c \
+	$(TOPDIR)/lib/libc/net/getprotoname.c \
+	$(TOPDIR)/lib/libc/net/getservbyname.c \
+	$(TOPDIR)/lib/libc/net/getservbyport.c \
+	$(TOPDIR)/lib/libc/net/getservent.c \
+	$(TOPDIR)/lib/libc/net/herror.c \
 	$(TOPDIR)/lib/libc/net/inet_addr.c \
-	$(TOPDIR)/lib/libc/net/inet_ntoa.c \
-	$(TOPDIR)/lib/libc/net/inet_network.c \
-	$(TOPDIR)/lib/libc/net/inet_makeaddr.c \
 	$(TOPDIR)/lib/libc/net/inet_lnaof.c \
+	$(TOPDIR)/lib/libc/net/inet_makeaddr.c \
 	$(TOPDIR)/lib/libc/net/inet_netof.c \
+	$(TOPDIR)/lib/libc/net/inet_network.c \
+	$(TOPDIR)/lib/libc/net/inet_ntoa.c \
+	$(TOPDIR)/lib/libc/net/inet_ntop.c \
+	$(TOPDIR)/lib/libc/net/inet_pton.c \
+	$(TOPDIR)/lib/libc/net/linkaddr.c \
+	$(TOPDIR)/lib/libc/net/rcmd.c \
 	$(TOPDIR)/lib/libc/net/recv.c \
-	$(TOPDIR)/lib/libc/net/send.c
+	$(TOPDIR)/lib/libc/net/res_comp.c \
+	$(TOPDIR)/lib/libc/net/res_init.c \
+	$(TOPDIR)/lib/libc/net/res_mkquery.c \
+	$(TOPDIR)/lib/libc/net/res_query.c \
+	$(TOPDIR)/lib/libc/net/res_send.c \
+	$(TOPDIR)/lib/libc/net/send.c \
+	$(TOPDIR)/lib/libc/net/sethostent.c
 LIBC_MD_CSRCS := $(wildcard $(TOPDIR)/lib/libc/riscv/gen/*.c)
 
 LIBC_CSRCS := \
@@ -207,6 +235,21 @@ LIBUTIL_OBJS := $(patsubst $(TOPDIR)/%.c,$(UBUILD)/obj/%.o,$(LIBUTIL_SRCS))
 $(LIBUTIL_A): $(LIBUTIL_OBJS)
 	rm -f $@
 	$(AR) rcs $@ $(LIBUTIL_OBJS)
+	$(RANLIB) $@
+
+# ---------------------------------------------------------------------------
+# librpc.a
+# ---------------------------------------------------------------------------
+LIBRPC_SRCS := $(filter-out %/xdr_float.c,$(wildcard $(TOPDIR)/lib/librpc/rpc/*.c))
+LIBRPC_OBJS := $(patsubst $(TOPDIR)/%.c,$(UBUILD)/obj/%.o,$(LIBRPC_SRCS))
+
+$(UBUILD)/obj/lib/librpc/rpc/%.o: $(TOPDIR)/lib/librpc/rpc/%.c $(SYSROOT)/.headers_stamp
+	@mkdir -p $(dir $@)
+	$(CC) $(UCFLAGS) -I$(TOPDIR)/lib/librpc -c $< -o $@
+
+$(LIBRPC_A): $(LIBRPC_OBJS)
+	rm -f $@
+	$(AR) rcs $@ $(LIBRPC_OBJS)
 	$(RANLIB) $@
 
 # ---------------------------------------------------------------------------
@@ -346,6 +389,33 @@ $(eval $(call PROG_RULE,usr/bin/uname,usr.bin/uname/uname.c))
 $(eval $(call PROG_RULE,usr/bin/fbtest,userland/fbtest.c))
 $(eval $(call PROG_RULE,sbin/reboot,sbin/reboot/reboot.c))
 $(eval $(call PROG_RULE,usr/libexec/getty,userland/getty_console.c))
+$(eval $(call PROG_RULE,sbin/ifconfig,sbin/ifconfig/ifconfig.c))
+$(eval $(call PROG_RULE,sbin/ping,sbin/ping/ping.c))
+$(eval $(call PROG_RULE,sbin/mount,sbin/mount/mount.c sbin/mount/mount_ufs.c sbin/mount/getmntopts.c sbin/mount/vfslist.c))
+$(eval $(call PROG_RULE,sbin/dhclient,userland/dhclient.c))
+$(eval $(call PROG_RULE,usr/libexec/telnetd,userland/telnetd_min.c))
+$(eval $(call PROG_RULE,usr/bin/nettest,userland/nettest.c))
+
+$(ROOTFS)/sbin/mount_nfs: $(TOPDIR)/sbin/mount_nfs/mount_nfs.c $(TOPDIR)/sbin/mount/getmntopts.c $(CRT0_O) $(LIBRPC_A) $(LIBUTIL_A) $(LIBC_A) $(LDSCRIPT)
+	@mkdir -p $(dir $@) $(UBUILD)/progs/mount_nfs
+	$(CC) $(UCFLAGS) -DNFS -I$(TOPDIR)/sbin/mount -I$(TOPDIR)/sbin/mount_nfs $(ULDFLAGS) \
+		-o $(UBUILD)/progs/mount_nfs/prog.elf \
+		$(CRT0_O) $(TOPDIR)/sbin/mount_nfs/mount_nfs.c $(TOPDIR)/sbin/mount/getmntopts.c $(LIBRPC_A) $(LIBUTIL_A) $(LIBC_A) -lgcc
+	$(STRIP) -s -o $@ $(UBUILD)/progs/mount_nfs/prog.elf
+
+$(UBUILD)/progs/route/keywords.h: $(TOPDIR)/sbin/route/keywords
+	@mkdir -p $(dir $@)
+	sed -e '/^#/d' -e '/^$$/d' $< > $(UBUILD)/progs/route/_keywords.tmp
+	tr a-z A-Z < $(UBUILD)/progs/route/_keywords.tmp | paste $(UBUILD)/progs/route/_keywords.tmp - | \
+	    awk '{ if (NF > 1) printf "#define\tK_%s\t%d\n\t{\"%s\", K_%s},\n", $$2, NR, $$1, $$2 }' > $@
+	rm -f $(UBUILD)/progs/route/_keywords.tmp
+
+$(ROOTFS)/sbin/route: $(TOPDIR)/sbin/route/route.c $(TOPDIR)/sbin/route/ccitt_addr.c $(UBUILD)/progs/route/keywords.h $(CRT0_O) $(LIBUTIL_A) $(LIBC_A) $(LDSCRIPT)
+	@mkdir -p $(dir $@) $(UBUILD)/progs/route
+	$(CC) $(UCFLAGS) -I$(UBUILD)/progs/route -I$(TOPDIR)/sbin/route $(ULDFLAGS) \
+		-o $(UBUILD)/progs/route/prog.elf \
+		$(CRT0_O) $(TOPDIR)/sbin/route/route.c $(TOPDIR)/sbin/route/ccitt_addr.c $(LIBUTIL_A) $(LIBC_A) -lgcc
+	$(STRIP) -s -o $@ $(UBUILD)/progs/route/prog.elf
 
 USERLAND_BINS := \
 	$(ROOTFS)/sbin/init \
@@ -365,11 +435,19 @@ USERLAND_BINS := \
 	$(ROOTFS)/usr/bin/uname \
 	$(ROOTFS)/usr/bin/fbtest \
 	$(ROOTFS)/sbin/reboot \
-	$(ROOTFS)/usr/libexec/getty
+	$(ROOTFS)/usr/libexec/getty \
+	$(ROOTFS)/sbin/ifconfig \
+	$(ROOTFS)/sbin/ping \
+	$(ROOTFS)/sbin/mount \
+	$(ROOTFS)/sbin/mount_nfs \
+	$(ROOTFS)/sbin/route \
+	$(ROOTFS)/sbin/dhclient \
+	$(ROOTFS)/usr/libexec/telnetd \
+	$(ROOTFS)/usr/bin/nettest
 
 .PHONY: all libc userland clean-userland
 all: userland
-libc: $(CRT0_O) $(LIBC_A) $(LIBUTIL_A)
+libc: $(CRT0_O) $(LIBC_A) $(LIBUTIL_A) $(LIBRPC_A)
 userland: libc $(USERLAND_BINS)
 
 clean-userland:

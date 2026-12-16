@@ -10,7 +10,7 @@ OBJCOPY  := $(RVPREFIX)objcopy
 SIZE     := $(RVPREFIX)size
 
 RVFLAGS  := -march=rv32imac_zba_zbb_zbs_zicsr_zifencei -mabi=ilp32
-KDEFS    := -DKERNEL -D_KERNEL -DPANOG2B -DDIAGNOSTIC \
+KDEFS    := -DKERNEL -D_KERNEL -DPANOG2B -DDIAGNOSTIC -DINET -DNFS \
             -DSWAPPAGER -DVNODEPAGER -DDEVPAGER -DFIFO -DFFS \
             -DNKMEMCLUSTERS=256 -DNMBCLUSTERS=64 -DNBUF=64 -DBUFPAGES=64 \
             -DHZ=100 -DTIMEZONE=0 -DDST=0 -DMAXUSERS=4 -DCONS_MAJOR=17 -DCONS_MINOR=0
@@ -77,11 +77,39 @@ MI_SRCS := \
 	sys/miscfs/fifofs/fifo_vnops.c \
 	sys/miscfs/specfs/spec_vnops.c \
 	sys/net/if.c \
+	sys/net/if_ethersubr.c \
+	sys/net/if_loop.c \
 	sys/net/radix.c \
 	sys/net/raw_cb.c \
 	sys/net/raw_usrreq.c \
 	sys/net/route.c \
 	sys/net/rtsock.c \
+	sys/netinet/if_ether.c \
+	sys/netinet/igmp.c \
+	sys/netinet/in.c \
+	sys/netinet/in_cksum.c \
+	sys/netinet/in_pcb.c \
+	sys/netinet/in_proto.c \
+	sys/netinet/ip_icmp.c \
+	sys/netinet/ip_input.c \
+	sys/netinet/ip_output.c \
+	sys/netinet/raw_ip.c \
+	sys/netinet/tcp_input.c \
+	sys/netinet/tcp_output.c \
+	sys/netinet/tcp_subr.c \
+	sys/netinet/tcp_timer.c \
+	sys/netinet/tcp_usrreq.c \
+	sys/netinet/udp_usrreq.c \
+	sys/nfs/nfs_bio.c \
+	sys/nfs/nfs_node.c \
+	sys/nfs/nfs_nqlease.c \
+	sys/nfs/nfs_serv.c \
+	sys/nfs/nfs_socket.c \
+	sys/nfs/nfs_srvcache.c \
+	sys/nfs/nfs_subs.c \
+	sys/nfs/nfs_syscalls.c \
+	sys/nfs/nfs_vfsops.c \
+	sys/nfs/nfs_vnops.c \
 	sys/ufs/ffs/ffs_alloc.c \
 	sys/ufs/ffs/ffs_balloc.c \
 	sys/ufs/ffs/ffs_inode.c \
@@ -133,6 +161,7 @@ MD_SRCS := \
 	sys/riscv/dev/md_pano.c \
 	sys/riscv/dev/fb_pano.c \
 	sys/riscv/dev/usb_ulpi_pano.c \
+	sys/riscv/dev/if_pano.c \
 	sys/riscv/conf/ioconf.c \
 	sys/riscv/conf/swapvmunix.c
 

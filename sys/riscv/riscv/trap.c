@@ -52,6 +52,7 @@ volatile int softirq_pend = 0;
 extern u_int tlbpid_gen;
 extern int   cpu_switch_resume __P((struct pcb *, unsigned, unsigned, void *, unsigned));
 extern void  uart_pano_intr __P((int));
+extern void  if_pano_intr __P((int));
 
 static inline u_int64_t
 read_time_us64(void)
@@ -718,6 +719,8 @@ handle_ext_irq(void)
 
     if (pending & PANO_IRQ_UART_RX)
         uart_pano_intr(0);
+    if (pending & PANO_IRQ_ETH)
+        if_pano_intr(0);
 }
 
 void

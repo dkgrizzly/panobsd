@@ -197,6 +197,38 @@
 #define PANO_IRQ_ETH            (1u << 4)
 #define PANO_IRQ_UART_RX        (1u << 5)
 
+/*
+ * Gigabit Ethernet MAC & MDIO (KSEG1)
+ */
+#define PANO_ETH_CTRL           (*(volatile unsigned *)(PANO_ETH_BASE + 0x000u))
+#define PANO_ETH_STATUS         (*(volatile unsigned *)(PANO_ETH_BASE + 0x004u))
+#define PANO_ETH_RX_LEN         (*(volatile unsigned *)(PANO_ETH_BASE + 0x008u))
+#define PANO_ETH_RX_POP         (*(volatile unsigned *)(PANO_ETH_BASE + 0x00Cu))
+#define PANO_ETH_TX_PUSH        (*(volatile unsigned *)(PANO_ETH_BASE + 0x010u))
+#define PANO_ETH_MDIO_CMD       (*(volatile unsigned *)(PANO_ETH_BASE + 0x014u))
+#define PANO_ETH_MDIO_DATA      (*(volatile unsigned *)(PANO_ETH_BASE + 0x018u))
+#define PANO_ETH_RX_DROPS       (*(volatile unsigned *)(PANO_ETH_BASE + 0x01Cu))
+#define PANO_ETH_TX_COUNT       (*(volatile unsigned *)(PANO_ETH_BASE + 0x020u))
+#define PANO_ETH_RX_COUNT       (*(volatile unsigned *)(PANO_ETH_BASE + 0x024u))
+#define PANO_ETH_BUF_PTR        ((volatile unsigned *)(PANO_ETH_BASE + 0x800u))
+
+#define PANO_ETH_CTRL_RX_EN     (1u << 0)
+#define PANO_ETH_CTRL_TX_EN     (1u << 1)
+#define PANO_ETH_CTRL_IRQ_RX    (1u << 2)
+#define PANO_ETH_CTRL_IRQ_TX    (1u << 3)
+#define PANO_ETH_CTRL_GMII      (1u << 4)
+#define PANO_ETH_CTRL_SOFT_RST  (1u << 31)
+
+#define PANO_ETH_STAT_RX_AVAIL  (1u << 0)
+#define PANO_ETH_STAT_TX_READY  (1u << 1)
+#define PANO_ETH_STAT_MDIO_BSY  (1u << 2)
+#define PANO_ETH_STAT_PHY_LINK  (1u << 3)
+#define PANO_ETH_STAT_PHY_INT   (1u << 4)
+#define PANO_ETH_STAT_RX_FULL   (1u << 5)
+#define PANO_ETH_STAT_TX_BUSY   (1u << 6)
+
+#define PANO_ETH_MDIO_READ      (1u << 10)
+
 #define PANO_CACHE_FLUSH_I      (1u << 0)
 #define PANO_CACHE_FLUSH_D      (1u << 1)
 #define PANO_SOFT_RESET_MAGIC   0x52535401u

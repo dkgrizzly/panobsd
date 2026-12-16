@@ -30,6 +30,8 @@ extern void uart_pano_attach __P((int));
 extern void md_pano_attach __P((int));
 extern void fb_pano_attach __P((int));
 extern void ulpi_pano_attach __P((int));
+extern void loopattach __P((int));
+extern void if_pano_attach __P((int));
 
 void
 swapconf(void)
@@ -56,6 +58,8 @@ configure(void)
     md_pano_attach(0);
     fb_pano_attach(0);
     ulpi_pano_attach(0);
+    loopattach(1);
+    if_pano_attach(0);
     swapconf();
     cold = 0;
 }

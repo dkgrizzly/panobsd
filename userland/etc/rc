@@ -3,5 +3,6 @@ HOME=/
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 export HOME PATH
 
+/sbin/ifconfig lo0 127.0.0.1 up
 echo "PanoBSD /etc/rc complete"
 exit 0

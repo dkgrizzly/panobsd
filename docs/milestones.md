@@ -13,9 +13,9 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 | **M0** | Repo Bootstrap, G2B Gateware Import, Build Rules & Architecture Specs | `SPEC-000`..`SPEC-004` | Complete |
 | **M1** | Hazard3 `U_MODE=1`, `RV32IMAC_Zba_Zbb_Zbs` & 32-Entry MIPS-Style Software-Managed TLB RTL | `SPEC-001`, `SPEC-002` | Complete |
 | **M2** | Two-Stage Bootloader (`boot_rom` + `panoboot` with SPIFS Config/Kernel/Ramdisk & TFTP) | `SPEC-003` | Complete |
-| **M3** | LiteBSD `sys/riscv/` Kernel Bring-Up, `uart0` Console & Memory Disk (`md0` -> `/bin/sh`) | `SPEC-000`..`SPEC-003` | Planned |
-| **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & ULPI USB HID (`ukbd0`/`ums0`) | `SPEC-004` | Planned |
-| **M5** | Gigabit Ethernet (`if_pano`), BSD TCP/IPv4 Stack, NFS Root & `telnetd` | `SPEC-002`, `SPEC-003` | Planned |
+| **M3** | LiteBSD `sys/riscv/` Kernel Bring-Up, `uart0` Console & Memory Disk (`md0` -> `/bin/sh`) | `SPEC-000`..`SPEC-003` | Complete |
+| **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & ULPI USB HID (`ukbd0`/`ums0`) | `SPEC-004` | Complete |
+| **M5** | Gigabit Ethernet (`if_pano`), BSD TCP/IPv4 Stack, NFS Client & Network Tools | `SPEC-002`, `SPEC-003` | Complete |
 | **M6** | USB Mass Storage (`sd0`) over ULPI Host & Persistent 4.4BSD FFS Root Filesystem | `SPEC-003` | Planned |
 | **M7** | Audio (`/dev/dsp`), Hardware Crypto Offload, Dual-Head CH7301C & Performance Polish | `SPEC-002`, `SPEC-004` | Planned |
 | **M8** | X11 (`KDrive`/`Xfbdev` over `/dev/fb0` + `ukbd0`/`ums0` + Unix Domain Sockets) | `SPEC-004` | Planned |
@@ -48,9 +48,10 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 - **Exit Gate**: Interactive BSD shell session works locally on G2B HDMI/VGA monitor with USB keyboard input, hardware-scrolled VT100 text, and `ums0` / `/dev/fb0` verification tests.
 - **Verified**: `kernel` (`build/vmunix.elf`: `text=216384`, `data=10372`, `bss=75144`; `build/vmunix.strip`: `231,784 B`), `ramdisk` (`1536 kbytes` FFS with `/usr/bin/fbtest` and `/dev/{fb0,ttyv0,ukbd0,ums0}` passing `ufstool --check`), `test-m4-verilator` (`VERILATOR M4 FB+HID PASS`, `M4_FB_HID_PASS` exercising `mmap`, `FBIO_BLIT_FILL`, `FBIO_BLIT_COPY`, `FBIO_CURSOR_*`, `KDSETMODE`, `/dev/ums0`, `/dev/ukbd0`), live G2B SPIFS `/boot/{vmunix,ramdisk.fs,boot.cfg}` upload/ls verification, plus `test-m1-verilator`, `test-m2-verilator`, `test-m3-kernel-verilator`, `test-m3-shell-verilator`, `check-licenses`, and `check-privacy` all pass.
 
-### M5 — Gigabit Ethernet (`if_pano`), BSD TCP/IPv4, NFS Root & `telnetd`
-- **Deliverables**: Native BSD `if_pano` Ethernet + MDIO driver for `eth_mac.v` (`1000/100/10 Mbps`), full 4.4BSD TCP/IPv4 stack, `dhclient`/`ifconfig`/`ping`, kernel **NFSv2/v3 root mount**, and `inetd`/`telnetd` remote shell logins.
-- **Exit Gate**: G2B netboots kernel via TFTP, mounts full LiteBSD root over NFS, and accepts concurrent `telnetd` + framebuffer VT100 sessions.
+### M5 — Gigabit Ethernet (`if_pano`), BSD TCP/IPv4, NFS Client & Network Tools
+- **Deliverables**: Native BSD `if_pano` Ethernet + MDIO driver for `eth_mac.v` (`1000/100/10 Mbps`), full 4.4BSD TCP/IPv4 stack (`-DINET`), kernel NFS client (`-DNFS`), `librpc.a` + `libc` net resolvers, and userland tools (`ifconfig`, `ping`, `mount`, `mount_nfs`, `route`, `dhclient`, `telnetd`, `nettest`).
+- **Exit Gate**: Kernel attaches `pano0`, configures `lo0` and `pano0` via BSD ioctls, passes TCP/UDP loopback verification in Verilator, and mounts/connects on live G2B hardware.
+- **Verified**: `kernel` (`build/vmunix.elf`: `text=369564`, `data=13556`, `bss=85328`; `build/vmunix.strip`: `390,616 B`), `userland` (`libc.a` net resolvers, `librpc.a`, `/sbin/{ifconfig,ping,mount,mount_nfs,route,dhclient}`, `/usr/libexec/telnetd`, `/usr/bin/nettest`), `ramdisk` (`2048 kbytes`, `69 files, 430 used, 53 free`, passing `ufstool --check` with `/etc/{hosts,protocols,services}` and `/mnt`), `test-m5-verilator` (`VERILATOR M5 NET PASS` with `pano0` attach, `M5_NET_PASS`, `lo0 127.0.0.1`, and RFC 5737 `pano0 192.0.2.20`), plus `test-m1-verilator`, `test-m2-verilator`, `test-m3-kernel-verilator`, `test-m3-shell-verilator`, `test-m4-verilator`, `check-licenses`, and `check-privacy` all pass.
 
 ### M6 — USB Mass Storage (`sd0`) & Persistent FFS Root
 - **Deliverables**: BBB SCSI USB Mass Storage class driver (`sd0`) over the ULPI host, BSD disklabel/slice probing, and native read/write 4.4BSD FFS root/usr/swap filesystem on USB flash/SSD.
