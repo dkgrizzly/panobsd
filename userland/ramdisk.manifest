@@ -42,6 +42,18 @@ file /usr/libexec/telnetd
 mode 0755
 file /usr/bin/nettest
 mode 0755
+file /bin/df
+mode 0755
+file /sbin/umount
+mode 0755
+file /sbin/newfs
+mode 0755
+file /sbin/fsck_ffs
+mode 0755
+file /sbin/swapon
+mode 0755
+file /usr/bin/sdtest
+mode 0755
 file /bin/sh
 mode 0755
 file /bin/ls
@@ -156,6 +168,106 @@ cdev /dev/rmd0a
 mode 0640
 major 9
 minor 0
+
+bdev /dev/sd0
+mode 0640
+major 2
+minor 0
+
+bdev /dev/sd0a
+mode 0640
+major 2
+minor 1
+
+bdev /dev/sd0b
+mode 0640
+major 2
+minor 2
+
+bdev /dev/sd0c
+mode 0640
+major 2
+minor 3
+
+bdev /dev/sd0d
+mode 0640
+major 2
+minor 4
+
+bdev /dev/sd1
+mode 0640
+major 2
+minor 8
+
+bdev /dev/sd1a
+mode 0640
+major 2
+minor 9
+
+bdev /dev/sd1b
+mode 0640
+major 2
+minor 10
+
+bdev /dev/sd1c
+mode 0640
+major 2
+minor 11
+
+bdev /dev/sd1d
+mode 0640
+major 2
+minor 12
+
+cdev /dev/rsd0
+mode 0640
+major 10
+minor 0
+
+cdev /dev/rsd0a
+mode 0640
+major 10
+minor 1
+
+cdev /dev/rsd0b
+mode 0640
+major 10
+minor 2
+
+cdev /dev/rsd0c
+mode 0640
+major 10
+minor 3
+
+cdev /dev/rsd0d
+mode 0640
+major 10
+minor 4
+
+cdev /dev/rsd1
+mode 0640
+major 10
+minor 8
+
+cdev /dev/rsd1a
+mode 0640
+major 10
+minor 9
+
+cdev /dev/rsd1b
+mode 0640
+major 10
+minor 10
+
+cdev /dev/rsd1c
+mode 0640
+major 10
+minor 11
+
+cdev /dev/rsd1d
+mode 0640
+major 10
+minor 12
 
 cdev /dev/ptyp0
 mode 0666

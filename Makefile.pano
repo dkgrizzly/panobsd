@@ -113,7 +113,7 @@ PV_GIT_DIRTY   := $(shell git status --porcelain 2>/dev/null | grep -q . && echo
 
 .PHONY: help check-tools check-licenses check-privacy rv32-check \
         boot-rom panoboot mkspifs ufstool test-panoboot-host test-m2-verilator \
-        test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator \
+        test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator \
         test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 \
         test-m1-mmu test-m1-verilator test-panoflash soc-g2-synth soc-g2-bit \
         gateware-g2 soc-g2-prog clean
@@ -344,7 +344,7 @@ $(BUILD_DIR)/ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool userland userland/ram
 	@mkdir -p $(BUILD_DIR)/rootfs/etc
 	cp userland/etc/rc userland/etc/ttys userland/etc/passwd userland/etc/group userland/etc/profile userland/etc/termcap userland/etc/hosts userland/etc/protocols userland/etc/services $(BUILD_DIR)/rootfs/etc/
 	rm -f $@
-	$(BUILD_DIR)/ufstool --new --size=2048 --manifest=userland/ramdisk.manifest $@ $(BUILD_DIR)/rootfs
+	$(BUILD_DIR)/ufstool --new --size=2560 --manifest=userland/ramdisk.manifest $@ $(BUILD_DIR)/rootfs
 	$(BUILD_DIR)/ufstool --check $@
 
 ramdisk: $(BUILD_DIR)/ramdisk.fs
@@ -401,6 +401,20 @@ test-m5-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2
 		sim/models/ddr2_model.v sim/models/m25p80_model.v \
 		sim/verilator/tb_soc_m5_net.cpp
 	./obj_dir/m5_net/Vsoc_g2_sim_top
+
+test-m6-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m6_sd_ffs.cpp
+	@mkdir -p obj_dir/m6_sd_ffs
+	$(VERILATOR) --cc --exe --build -j 4 -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/boot.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_m3_shell.hex"' \
+		$(HAZARD3_INC) --top-module soc_g2_sim_top -Mdir obj_dir/m6_sd_ffs \
+		sim/verilator/soc_g2_sim_top.v $(SOC_SRCS) $(DDR2_SRCS) \
+		sim/models/ddr2_model.v sim/models/m25p80_model.v \
+		sim/verilator/tb_soc_m6_sd_ffs.cpp
+	./obj_dir/m6_sd_ffs/Vsoc_g2_sim_top
 
 $(BUILD_DIR)/m3_smoke_ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool
 	$(BUILD_DIR)/ufstool --new --size=256 $@

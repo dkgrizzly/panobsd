@@ -26,6 +26,7 @@
 
 #include <machine/machConst.h>
 #include <machine/hidio.h>
+#include <machine/usb_ulpi.h>
 
 #include "ulpi.h"
 
@@ -106,12 +107,20 @@ struct ulpi_usb_dev {
     u_int8_t  is_hub;
     u_int8_t  hub_ports;
     u_int8_t  hid_ep_count;
+    u_int8_t  has_msc;
+    u_int8_t  msc_iface;
+    u_int8_t  msc_ep_in;
+    u_int8_t  msc_ep_out;
+    u_int16_t msc_mps_in;
+    u_int16_t msc_mps_out;
     u_int16_t vid;
     u_int16_t pid;
     struct ulpi_hid_ep hid_eps[USB_MAX_HID_EPS];
 };
 
 static struct ulpi_usb_dev usb_devs[USB_MAX_DEVS];
+static int ulpi_msc_slots[2] = { -1, -1 };
+static volatile int ulpi_io_busy = 0;
 static int ulpi_host_online = 0;
 static int ulpi_poll_ticks = 0;
 
@@ -760,7 +769,7 @@ ulpi_enum_dev(u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int de
     u_int8_t ddesc[18], cfg[256];
     u_int16_t tot;
     u_int32_t pos = 0;
-    u_int8_t cur_if = 0, cur_alt = 0, cur_cls = 0, cur_prt = 0;
+    u_int8_t cur_if = 0, cur_alt = 0, cur_cls = 0, cur_sub = 0, cur_prt = 0;
     u_int16_t cur_rlen = 0;
     u_int8_t i;
 
@@ -809,6 +818,7 @@ ulpi_enum_dev(u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int de
             cur_if  = cfg[pos + 2u];
             cur_alt = cfg[pos + 3u];
             cur_cls = cfg[pos + 5u];
+            cur_sub = cfg[pos + 6u];
             cur_prt = cfg[pos + 7u];
             cur_rlen = 0;
             if (cur_cls == 0x09u) dev->is_hub = 1;
@@ -832,12 +842,42 @@ ulpi_enum_dev(u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int de
                 hep->mps_in    = (mps > 0 && mps <= 64u) ? (u_int8_t)mps : 8u;
                 hep->rdesc_len = cur_rlen;
             }
+        } else if (dtype == 5u && dlen >= 7u && cur_alt == 0u &&
+                   cur_cls == 0x08u && (cur_sub == 0x06u || cur_sub == 0x05u) &&
+                   cur_prt == 0x50u && (cfg[pos + 3u] & 3u) == 2u) {
+            u_int16_t mps = (u_int16_t)cfg[pos + 4u] | ((u_int16_t)(cfg[pos + 5u] & 7u) << 8);
+            if (mps == 0u || mps > 64u)
+                mps = 64u;
+            if ((cfg[pos + 2u] & 0x80u) != 0u && dev->msc_ep_in == 0u) {
+                dev->msc_iface  = cur_if;
+                dev->msc_ep_in  = cfg[pos + 2u];
+                dev->msc_mps_in = mps;
+            } else if ((cfg[pos + 2u] & 0x80u) == 0u && dev->msc_ep_out == 0u) {
+                dev->msc_iface   = cur_if;
+                dev->msc_ep_out  = cfg[pos + 2u];
+                dev->msc_mps_out = mps;
+            }
         }
         pos += dlen;
     }
 
     (void)ulpi_ctrl_xfer(dev, 0x00u, 0x09u, cfg[5], 0u, NULL, 0u);
     ulpi_delay_ms(4u);
+
+    if (dev->msc_ep_in != 0u && dev->msc_ep_out != 0u) {
+        int u;
+        dev->has_msc = 1u;
+        for (u = 0; u < 2; u++) {
+            if (ulpi_msc_slots[u] < 0) {
+                ulpi_msc_slots[u] = idx;
+                printf("umass%d: addr=%u vid=0x%04x pid=0x%04x in=0x%02x(%u) out=0x%02x(%u)\n",
+                    u, dev->addr, dev->vid, dev->pid,
+                    dev->msc_ep_in, dev->msc_mps_in,
+                    dev->msc_ep_out, dev->msc_mps_out);
+                break;
+            }
+        }
+    }
 
     for (i = 0; i < dev->hid_ep_count; i++) {
         struct ulpi_hid_ep *hep = &dev->hid_eps[i];
@@ -909,6 +949,10 @@ ulpi_poll_tick(void *arg)
     (void)arg;
     if (!ulpi_host_online)
         return;
+    if (ulpi_io_busy) {
+        timeout(ulpi_poll_tick, NULL, 2);
+        return;
+    }
 
     for (i = 0; i < (int)USB_MAX_DEVS; i++) {
         struct ulpi_usb_dev *dev = &usb_devs[i];
@@ -940,6 +984,9 @@ ulpi_pano_attach(int unit)
         return;
 
     bzero(usb_devs, sizeof(usb_devs));
+    ulpi_msc_slots[0] = -1;
+    ulpi_msc_slots[1] = -1;
+    ulpi_io_busy = 0;
     if (PANO_ULPI_ID != PANO_ULPI_ID_MAGIC) {
         printf("ulpi0: controller not present\n");
         return;
@@ -987,6 +1034,108 @@ ulpi_pano_attach(int unit)
     printf("ulpi0 at 0x%08x irq 3 (PHY 0x%04x)\n", PANO_ULPI_BASE,
         ((vid_hi & 0xFF) << 8) | (vid_lo & 0xFF));
     timeout(ulpi_poll_tick, NULL, 2);
+}
+
+int
+ulpi_msc_get_info(int unit, struct ulpi_msc_info *out)
+{
+    int idx;
+    const struct ulpi_usb_dev *dev;
+
+    if (!out)
+        return -1;
+    bzero(out, sizeof(*out));
+    if (unit < 0 || unit >= 2 || !ulpi_host_online)
+        return -1;
+    idx = ulpi_msc_slots[unit];
+    if (idx < 0 || idx >= (int)USB_MAX_DEVS)
+        return -1;
+    dev = &usb_devs[idx];
+    if (!dev->has_msc || dev->addr == 0)
+        return -1;
+
+    out->present = 1;
+    out->dev_idx = (u_int8_t)idx;
+    out->iface   = dev->msc_iface;
+    out->ep_in   = dev->msc_ep_in;
+    out->ep_out  = dev->msc_ep_out;
+    out->mps_in  = dev->msc_mps_in;
+    out->mps_out = dev->msc_mps_out;
+    out->vid     = dev->vid;
+    out->pid     = dev->pid;
+    return 0;
+}
+
+int
+ulpi_msc_ctrl_xfer(int unit, u_int8_t bmRequestType, u_int8_t bRequest,
+    u_int16_t wValue, u_int16_t wIndex, void *data, u_int16_t wLength)
+{
+    int idx, s, rc;
+
+    if (unit < 0 || unit >= 2 || !ulpi_host_online)
+        return -1;
+    idx = ulpi_msc_slots[unit];
+    if (idx < 0 || idx >= (int)USB_MAX_DEVS || usb_devs[idx].addr == 0)
+        return -1;
+
+    s = spltty();
+    ulpi_io_busy = 1;
+    splx(s);
+    rc = ulpi_ctrl_xfer(&usb_devs[idx], bmRequestType, bRequest, wValue, wIndex,
+        data, wLength);
+    s = spltty();
+    ulpi_io_busy = 0;
+    splx(s);
+    return rc;
+}
+
+int
+ulpi_msc_bulk_xfer(int unit, u_int8_t ep, int dir_in, u_int16_t mps,
+    u_int8_t *dt_io, void *buf, u_int32_t len)
+{
+    int idx, s;
+    u_int32_t done = 0;
+
+    if (unit < 0 || unit >= 2 || !ulpi_host_online)
+        return -1;
+    idx = ulpi_msc_slots[unit];
+    if (idx < 0 || idx >= (int)USB_MAX_DEVS || usb_devs[idx].addr == 0)
+        return -1;
+
+    if (mps < 8u || mps > 64u)
+        mps = 64u;
+
+    s = spltty();
+    ulpi_io_busy = 1;
+    splx(s);
+
+    while (done < len) {
+        u_int32_t rem = len - done;
+        u_int16_t chunk = (rem > mps) ? mps : (u_int16_t)rem;
+        int rc = ulpi_pkt_xfer(&usb_devs[idx], ep & 0xFu,
+            dir_in ? ULPI_PID_IN : ULPI_PID_OUT, dt_io,
+            (u_int8_t *)buf + done, chunk, 0);
+        if (rc == -2) {
+            s = spltty();
+            ulpi_io_busy = 0;
+            splx(s);
+            return -2;
+        }
+        if (rc < 0) {
+            s = spltty();
+            ulpi_io_busy = 0;
+            splx(s);
+            return -1;
+        }
+        done += (u_int32_t)rc;
+        if (dir_in && (u_int16_t)rc < chunk)
+            break;
+    }
+
+    s = spltty();
+    ulpi_io_busy = 0;
+    splx(s);
+    return (int)done;
 }
 
 /* -------------------------------------------------------------------------

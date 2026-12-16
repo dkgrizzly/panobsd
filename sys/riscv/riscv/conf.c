@@ -61,10 +61,13 @@ int     ttselect    __P((dev_t, int, struct proc *));
 
 #include "md.h"
 bdev_decl(md);
+#include "sd.h"
+bdev_decl(sd);
 
 struct bdevsw bdevsw[] = {
     bdev_disk_init(NMD, md),    /* 0: memory ramdisk */
     bdev_swap_init(),           /* 1: swap pseudo-device */
+    bdev_disk_init(NSD, sd),    /* 2: USB mass storage disk */
 };
 
 int nblkdev = sizeof(bdevsw) / sizeof(bdevsw[0]);
@@ -158,6 +161,7 @@ dev_type_open(fdopen);
     (dev_type_map((*))) enodev, 0 }
 
 cdev_decl(md);
+cdev_decl(sd);
 #include "uart.h"
 cdev_decl(uart);
 #include "fb.h"
@@ -189,7 +193,7 @@ struct cdevsw cdevsw[] = {
     cdev_fd_init(1, fd),            /* 7: /dev/fd */
     cdev_notdef(),                  /* 8: */
     cdev_disk_init(NMD, md),        /* 9: raw memory ramdisk */
-    cdev_notdef(),                  /* 10 */
+    cdev_disk_init(NSD, sd),        /* 10: raw USB mass storage disk */
     cdev_notdef(),                  /* 11 */
     cdev_notdef(),                  /* 12 */
     cdev_notdef(),                  /* 13 */
@@ -219,11 +223,11 @@ iszerodev(dev_t dev)
     return major(dev) == 2 && minor(dev) == 12;
 }
 
-#define MAXDEV 18
+#define MAXDEV 22
 static int chrtoblktbl[MAXDEV] = {
     NODEV, NODEV, NODEV, NODEV, NODEV, NODEV, NODEV, NODEV,
-    NODEV, 0,     NODEV, NODEV, NODEV, NODEV, NODEV, NODEV,
-    NODEV, NODEV,
+    NODEV, 0,     2,     NODEV, NODEV, NODEV, NODEV, NODEV,
+    NODEV, NODEV, NODEV, NODEV, NODEV, NODEV,
 };
 
 dev_t

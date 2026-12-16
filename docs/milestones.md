@@ -16,7 +16,7 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 | **M3** | LiteBSD `sys/riscv/` Kernel Bring-Up, `uart0` Console & Memory Disk (`md0` -> `/bin/sh`) | `SPEC-000`..`SPEC-003` | Complete |
 | **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & ULPI USB HID (`ukbd0`/`ums0`) | `SPEC-004` | Complete |
 | **M5** | Gigabit Ethernet (`if_pano`), BSD TCP/IPv4 Stack, NFS Client & Network Tools | `SPEC-002`, `SPEC-003` | Complete |
-| **M6** | USB Mass Storage (`sd0`) over ULPI Host & Persistent 4.4BSD FFS Root Filesystem | `SPEC-003` | Planned |
+| **M6** | USB Mass Storage (`sd0`) over ULPI Host & Persistent 4.4BSD FFS Root Filesystem | `SPEC-003` | Complete |
 | **M7** | Audio (`/dev/dsp`), Hardware Crypto Offload, Dual-Head CH7301C & Performance Polish | `SPEC-002`, `SPEC-004` | Planned |
 | **M8** | X11 (`KDrive`/`Xfbdev` over `/dev/fb0` + `ukbd0`/`ums0` + Unix Domain Sockets) | `SPEC-004` | Planned |
 
@@ -56,6 +56,7 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 ### M6 — USB Mass Storage (`sd0`) & Persistent FFS Root
 - **Deliverables**: BBB SCSI USB Mass Storage class driver (`sd0`) over the ULPI host, BSD disklabel/slice probing, and native read/write 4.4BSD FFS root/usr/swap filesystem on USB flash/SSD.
 - **Exit Gate**: G2B boots kernel from SPIFS/TFTP and mounts read/write FFS `/` on `sd0a` cleanly across reboots.
+- **Verified**: `kernel` (`build/vmunix.elf`: `text=374696`, `data=13592`, `bss=87288`; `build/vmunix.strip`: `394,748 B`) with ULPI Mass Storage BBB enumeration/bulk transport, `sd_usb_pano` (`sd0`/`sd1`, MBR + raw FFS detection, `bootargs` `root=sd0*`), `nswbuf=8` `physio` table init in `machdep.c`, `ramdisk` (`2560 kbytes`, `95 files, 532 used, 79 free`, passing `ufstool --check` with `/bin/df`, `/sbin/{umount,newfs,fsck_ffs,swapon}`, `/usr/bin/sdtest`, and `/dev/{r,}sd{0,1}[a-d]`), `test-m6-verilator` (`VERILATOR M6 SD+FFS PASS` exercising `SDIOC_MOCK_ATTACH`, MBR + `SDIOC_REPROBE`, `DIOCGETPART`, `newfs`, `fsck_ffs`, read/write `mount`/`umount` persistence, and `df`), plus `test-m1-verilator`, `test-m2-verilator`, `test-m3-kernel-verilator`, `test-m3-shell-verilator`, `test-m4-verilator`, `test-m5-verilator`, `check-licenses`, and `check-privacy` all pass.
 
 ### M7 — Audio (`/dev/dsp`), Hardware Crypto & Dual-Head CH7301C
 - **Deliverables**: `WM8750` `/dev/dsp` OSS audio driver (ported audio RTL), `/dev/crypto` hardware AES-GCM/ChaCha20 offload, and secondary micro-HDMI `DVI1` head support.

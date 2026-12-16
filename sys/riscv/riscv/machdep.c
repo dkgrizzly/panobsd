@@ -155,23 +155,29 @@ mach_init(unsigned bootinfo_phys, unsigned magic)
 
     /* Start table allocation immediately after kernel _end in KSEG0 */
     v = riscv_round_page((vm_offset_t)_end);
+    {
+        vm_offset_t tables_start = v;
 
 #define valloc(name, type, num) \
     (name) = (type *)v; v = (vm_offset_t)((name) + (num))
 #define valloclim(name, type, num, lim) \
     (name) = (type *)v; v = (vm_offset_t)((lim) = ((name) + (num)))
 
-    valloclim(callout, struct callout, ncallout, callfree);
-    valloc(swapmap, struct map, nswapmap = maxproc * 2);
+        valloclim(callout, struct callout, ncallout, callfree);
+        valloc(swapmap, struct map, nswapmap = maxproc * 2);
 #ifdef SYSVSHM
-    valloc(shmsegs, struct shmid_ds, shminfo.shmmni);
+        valloc(shmsegs, struct shmid_ds, shminfo.shmmni);
 #endif
-    valloc(swbuf, struct buf, nswbuf);
-    if (nbuf == 0)
-        nbuf = 32;
-    if (bufpages == 0)
-        bufpages = nbuf;
-    valloc(buf, struct buf, nbuf);
+        if (nswbuf == 0)
+            nswbuf = 8;
+        valloc(swbuf, struct buf, nswbuf);
+        if (nbuf == 0)
+            nbuf = 32;
+        if (bufpages == 0)
+            bufpages = nbuf;
+        valloc(buf, struct buf, nbuf);
+        bzero((caddr_t)tables_start, v - tables_start);
+    }
 
     /*proc0 u-area right after static kernel tables */
     v = riscv_round_page(v);

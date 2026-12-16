@@ -108,7 +108,7 @@ LIBC_MD_ASMS := \
 
 # MI gen sources (exclude MI files overridden in riscv/gen/ or obsolete)
 LIBC_GEN_SRCS := $(filter-out \
-	%/disklabel.c %/frexp.c %/nlist.c %/getgrent.c %/getnetgrent.c %/getloadavg.c %/getvfsbyname.c, \
+	%/disklabel.c %/frexp.c %/nlist.c %/getgrent.c %/getnetgrent.c %/getloadavg.c, \
 	$(wildcard $(TOPDIR)/lib/libc/gen/*.c)) \
 	$(TOPDIR)/lib/libc/gen/getgrent.c
 
@@ -395,6 +395,52 @@ $(eval $(call PROG_RULE,sbin/mount,sbin/mount/mount.c sbin/mount/mount_ufs.c sbi
 $(eval $(call PROG_RULE,sbin/dhclient,userland/dhclient.c))
 $(eval $(call PROG_RULE,usr/libexec/telnetd,userland/telnetd_min.c))
 $(eval $(call PROG_RULE,usr/bin/nettest,userland/nettest.c))
+$(eval $(call PROG_RULE,sbin/swapon,sbin/swapon/swapon.c))
+$(eval $(call PROG_RULE,usr/bin/sdtest,userland/sdtest.c))
+
+$(ROOTFS)/bin/df: $(TOPDIR)/bin/df/df.c $(TOPDIR)/sbin/mount/vfslist.c $(CRT0_O) $(LIBUTIL_A) $(LIBC_A) $(LDSCRIPT)
+	@mkdir -p $(dir $@) $(UBUILD)/progs/df
+	$(CC) $(UCFLAGS) -I$(TOPDIR)/bin/df -I$(TOPDIR)/sbin/mount $(ULDFLAGS) \
+		-o $(UBUILD)/progs/df/prog.elf \
+		$(CRT0_O) $(TOPDIR)/bin/df/df.c $(TOPDIR)/sbin/mount/vfslist.c $(LIBUTIL_A) $(LIBC_A) -lgcc
+	$(STRIP) -s -o $@ $(UBUILD)/progs/df/prog.elf
+
+$(ROOTFS)/sbin/umount: $(TOPDIR)/sbin/umount/umount.c $(TOPDIR)/sbin/mount/vfslist.c $(CRT0_O) $(LIBRPC_A) $(LIBUTIL_A) $(LIBC_A) $(LDSCRIPT)
+	@mkdir -p $(dir $@) $(UBUILD)/progs/umount
+	$(CC) $(UCFLAGS) -I$(TOPDIR)/sbin/umount -I$(TOPDIR)/sbin/mount $(ULDFLAGS) \
+		-o $(UBUILD)/progs/umount/prog.elf \
+		$(CRT0_O) $(TOPDIR)/sbin/umount/umount.c $(TOPDIR)/sbin/mount/vfslist.c $(LIBRPC_A) $(LIBUTIL_A) $(LIBC_A) -lgcc
+	$(STRIP) -s -o $@ $(UBUILD)/progs/umount/prog.elf
+
+$(ROOTFS)/sbin/newfs: $(TOPDIR)/sbin/newfs/newfs.c $(TOPDIR)/sbin/newfs/mkfs.c $(TOPDIR)/sbin/mount/getmntopts.c $(TOPDIR)/sbin/newfs/scan_scaled.c $(CRT0_O) $(LIBUTIL_A) $(LIBC_A) $(LDSCRIPT)
+	@mkdir -p $(dir $@) $(UBUILD)/progs/newfs
+	$(CC) $(UCFLAGS) -I$(TOPDIR)/sbin/newfs -I$(TOPDIR)/sbin/mount $(ULDFLAGS) \
+		-o $(UBUILD)/progs/newfs/prog.elf \
+		$(CRT0_O) $(TOPDIR)/sbin/newfs/newfs.c $(TOPDIR)/sbin/newfs/mkfs.c $(TOPDIR)/sbin/mount/getmntopts.c $(TOPDIR)/sbin/newfs/scan_scaled.c $(LIBUTIL_A) $(LIBC_A) -lgcc
+	$(STRIP) -s -o $@ $(UBUILD)/progs/newfs/prog.elf
+
+FSCK_FFS_SRCS := \
+	$(TOPDIR)/sbin/fsck_ffs/dir.c \
+	$(TOPDIR)/sbin/fsck_ffs/inode.c \
+	$(TOPDIR)/sbin/fsck_ffs/main.c \
+	$(TOPDIR)/sbin/fsck_ffs/pass1.c \
+	$(TOPDIR)/sbin/fsck_ffs/pass1b.c \
+	$(TOPDIR)/sbin/fsck_ffs/pass2.c \
+	$(TOPDIR)/sbin/fsck_ffs/pass3.c \
+	$(TOPDIR)/sbin/fsck_ffs/pass4.c \
+	$(TOPDIR)/sbin/fsck_ffs/pass5.c \
+	$(TOPDIR)/sbin/fsck_ffs/setup.c \
+	$(TOPDIR)/sbin/fsck_ffs/utilities.c \
+	$(TOPDIR)/sys/ufs/ffs/ffs_subr.c \
+	$(TOPDIR)/sys/ufs/ffs/ffs_tables.c \
+	$(TOPDIR)/sbin/fsck_ffs/fsutil.c
+
+$(ROOTFS)/sbin/fsck_ffs: $(FSCK_FFS_SRCS) $(CRT0_O) $(LIBUTIL_A) $(LIBC_A) $(LDSCRIPT)
+	@mkdir -p $(dir $@) $(UBUILD)/progs/fsck_ffs
+	$(CC) $(UCFLAGS) -I$(TOPDIR)/sbin/fsck_ffs -I$(TOPDIR)/sys $(ULDFLAGS) \
+		-o $(UBUILD)/progs/fsck_ffs/prog.elf \
+		$(CRT0_O) $(FSCK_FFS_SRCS) $(LIBUTIL_A) $(LIBC_A) -lgcc
+	$(STRIP) -s -o $@ $(UBUILD)/progs/fsck_ffs/prog.elf
 
 $(ROOTFS)/sbin/mount_nfs: $(TOPDIR)/sbin/mount_nfs/mount_nfs.c $(TOPDIR)/sbin/mount/getmntopts.c $(CRT0_O) $(LIBRPC_A) $(LIBUTIL_A) $(LIBC_A) $(LDSCRIPT)
 	@mkdir -p $(dir $@) $(UBUILD)/progs/mount_nfs
@@ -443,7 +489,13 @@ USERLAND_BINS := \
 	$(ROOTFS)/sbin/route \
 	$(ROOTFS)/sbin/dhclient \
 	$(ROOTFS)/usr/libexec/telnetd \
-	$(ROOTFS)/usr/bin/nettest
+	$(ROOTFS)/usr/bin/nettest \
+	$(ROOTFS)/bin/df \
+	$(ROOTFS)/sbin/umount \
+	$(ROOTFS)/sbin/newfs \
+	$(ROOTFS)/sbin/fsck_ffs \
+	$(ROOTFS)/sbin/swapon \
+	$(ROOTFS)/usr/bin/sdtest
 
 .PHONY: all libc userland clean-userland
 all: userland
