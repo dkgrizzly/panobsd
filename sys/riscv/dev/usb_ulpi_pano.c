@@ -1,0 +1,1215 @@
+/*
+ * Copyright (c) 2026 PanoBSD Contributors. All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3. Neither the name of the University nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ */
+
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/conf.h>
+#include <sys/ioctl.h>
+#include <sys/file.h>
+#include <sys/proc.h>
+#include <sys/uio.h>
+#include <sys/select.h>
+#include <sys/errno.h>
+
+#include <machine/machConst.h>
+#include <machine/hidio.h>
+
+#include "ulpi.h"
+
+#define ULPI_PID_OUT        0x1u
+#define ULPI_PID_ACK        0x2u
+#define ULPI_PID_DATA0      0x3u
+#define ULPI_PID_IN         0x9u
+#define ULPI_PID_NAK        0xAu
+#define ULPI_PID_DATA1      0xBu
+#define ULPI_PID_SETUP      0xDu
+#define ULPI_PID_STALL      0xEu
+
+#define ULPI_REG_FUNC_CTRL  0x04u
+#define ULPI_REG_OTG_CTRL   0x0Au
+
+#define USB_SPEED_FULL      0u
+#define USB_SPEED_LOW       1u
+
+#define USB_MAX_DEVS        8u
+#define USB_MAX_HID_EPS     4u
+#define HID_MAX_REPORTS     8u
+#define HID_MAX_BUTTONS     5u
+#define HID_RING_CAP        64u
+
+extern void fbtty_input_char __P((int c));
+extern void fb_pano_cursor_move __P((int16_t x, int16_t y));
+extern void fb_pano_get_bounds __P((u_int16_t *w, u_int16_t *h));
+
+struct hid_field {
+    u_int8_t  present;
+    u_int8_t  bit_size;
+    u_int8_t  is_signed;
+    u_int16_t bit_offset;
+};
+
+struct hid_report_fmt {
+    u_int8_t  report_id;
+    u_int8_t  kinds;       /* 1=kbd, 2=mouse */
+    u_int16_t total_bits;
+    u_int8_t  has_mod_bits;
+    u_int16_t mod_bit_offset;
+    u_int16_t key_array_bit_offset;
+    u_int8_t  key_array_count;
+    u_int8_t  nkro_present;
+    u_int8_t  nkro_usage_min;
+    u_int16_t nkro_bit_offset;
+    u_int16_t nkro_bit_count;
+    u_int8_t  button_count;
+    u_int16_t button_bit_offset[HID_MAX_BUTTONS];
+    struct hid_field rel_x;
+    struct hid_field rel_y;
+    struct hid_field wheel_v;
+    struct hid_field wheel_h;
+};
+
+struct ulpi_hid_ep {
+    u_int8_t  active;
+    u_int8_t  iface;
+    u_int8_t  proto;       /* 1=kbd, 2=mouse, 0=report-parsed */
+    u_int8_t  ep_in;
+    u_int8_t  dt_in;
+    u_int8_t  mps_in;
+    u_int8_t  has_report_ids;
+    u_int8_t  report_count;
+    u_int16_t rdesc_len;
+    u_int8_t  last_keys[6];
+    u_int8_t  last_mods;
+    u_int8_t  last_nkro[32];
+    struct hid_report_fmt reports[HID_MAX_REPORTS];
+};
+
+struct ulpi_usb_dev {
+    u_int8_t  addr;
+    u_int8_t  speed;
+    u_int8_t  ep0_mps;
+    u_int8_t  parent_addr;
+    u_int8_t  parent_port;
+    u_int8_t  is_hub;
+    u_int8_t  hub_ports;
+    u_int8_t  hid_ep_count;
+    u_int16_t vid;
+    u_int16_t pid;
+    struct ulpi_hid_ep hid_eps[USB_MAX_HID_EPS];
+};
+
+static struct ulpi_usb_dev usb_devs[USB_MAX_DEVS];
+static int ulpi_host_online = 0;
+static int ulpi_poll_ticks = 0;
+
+/* ukbd0 & ums0 ring buffers and state */
+static struct ukbd_event ukbd_ring[HID_RING_CAP];
+static u_int32_t ukbd_head = 0, ukbd_tail = 0;
+static int ukbd_open_cnt = 0;
+static int ukbd_mode = UKBD_MODE_TTY;
+static int ukbd_caps_lock = 0;
+static struct selinfo ukbd_sel;
+
+static struct ums_event ums_ring[HID_RING_CAP];
+static u_int32_t ums_head = 0, ums_tail = 0;
+static int ums_open_cnt = 0;
+static int ums_proto = UMS_PROTO_EVENT;
+static int16_t ums_x = 320, ums_y = 240;
+static u_int8_t ums_buttons = 0;
+static struct selinfo ums_sel;
+
+static void
+ulpi_delay_us(u_int32_t us)
+{
+    u_int32_t t0 = PANO_TIME_US_LO;
+    while ((u_int32_t)(PANO_TIME_US_LO - t0) < us)
+        ;
+}
+
+static void
+ulpi_delay_ms(u_int32_t ms)
+{
+    ulpi_delay_us(ms * 1000u);
+}
+
+static int
+ulpi_wait_idle(u_int32_t timeout_us)
+{
+    u_int32_t t0 = PANO_TIME_US_LO;
+    while (PANO_ULPI_STAT & PANO_ULPI_STAT_BUSY) {
+        if ((u_int32_t)(PANO_TIME_US_LO - t0) > timeout_us)
+            return -1;
+    }
+    return 0;
+}
+
+static int
+ulpi_phy_write(u_int8_t addr, u_int8_t val)
+{
+    if (ulpi_wait_idle(3000u) != 0)
+        return -1;
+    PANO_ULPI_PHY_REG = (((u_int32_t)addr & 0x3Fu) << PANO_ULPI_PHY_ADDR_SHIFT) | val;
+    return ulpi_wait_idle(3000u);
+}
+
+static int
+ulpi_phy_read(u_int8_t addr)
+{
+    if (ulpi_wait_idle(3000u) != 0)
+        return -1;
+    PANO_ULPI_PHY_REG = PANO_ULPI_PHY_RD |
+                        (((u_int32_t)addr & 0x3Fu) << PANO_ULPI_PHY_ADDR_SHIFT);
+    if (ulpi_wait_idle(3000u) != 0)
+        return -1;
+    return (int)(PANO_ULPI_PHY_REG & 0xFFu);
+}
+
+static void
+ulpi_wr_tx(const u_int8_t *src, u_int32_t len)
+{
+    u_int32_t i, words = (len + 3u) >> 2;
+    for (i = 0; i < words; i++) {
+        u_int32_t b0 = (i * 4u + 0u < len) ? src[i * 4u + 0u] : 0u;
+        u_int32_t b1 = (i * 4u + 1u < len) ? src[i * 4u + 1u] : 0u;
+        u_int32_t b2 = (i * 4u + 2u < len) ? src[i * 4u + 2u] : 0u;
+        u_int32_t b3 = (i * 4u + 3u < len) ? src[i * 4u + 3u] : 0u;
+        PANO_ULPI_TX_BUF(i) = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+    }
+}
+
+static void
+ulpi_rd_rx(u_int8_t *dst, u_int32_t len)
+{
+    u_int32_t i, words = (len + 3u) >> 2;
+    for (i = 0; i < words; i++) {
+        u_int32_t w = PANO_ULPI_RX_BUF(i);
+        if (i * 4u + 0u < len) dst[i * 4u + 0u] = (u_int8_t)(w & 0xFFu);
+        if (i * 4u + 1u < len) dst[i * 4u + 1u] = (u_int8_t)((w >> 8) & 0xFFu);
+        if (i * 4u + 2u < len) dst[i * 4u + 2u] = (u_int8_t)((w >> 16) & 0xFFu);
+        if (i * 4u + 3u < len) dst[i * 4u + 3u] = (u_int8_t)((w >> 24) & 0xFFu);
+    }
+}
+
+static int
+ulpi_pkt_xfer(const struct ulpi_usb_dev *dev, u_int8_t ep, u_int8_t pid,
+    u_int8_t *dt_io, void *buf, u_int16_t len, int single_shot)
+{
+    u_int8_t dt = dt_io ? (*dt_io & 1u) : 0u;
+    int has_data = (pid == ULPI_PID_SETUP || pid == ULPI_PID_OUT) ? 1 : 0;
+    u_int32_t max_tries = single_shot ? 1u : 400u;
+    u_int32_t attempt, ctrl;
+
+    ctrl = PANO_ULPI_CTRL;
+    if (dev && dev->speed == USB_SPEED_LOW)
+        ctrl |= PANO_ULPI_CTRL_LS_PRE;
+    else
+        ctrl &= ~PANO_ULPI_CTRL_LS_PRE;
+    PANO_ULPI_CTRL = ctrl;
+
+    if (has_data && len > 0u)
+        ulpi_wr_tx((const u_int8_t *)buf, len);
+
+    for (attempt = 0; attempt < max_tries; attempt++) {
+        u_int32_t cmd, st;
+        u_int8_t rx_pid;
+
+        if (ulpi_wait_idle(5000u) != 0)
+            return -1;
+        cmd = ((u_int32_t)len & PANO_ULPI_XFER_LEN_MASK) |
+              (((u_int32_t)ep & 0xFu) << PANO_ULPI_XFER_EP_SHIFT) |
+              (((u_int32_t)(dev ? dev->addr : 0u) & 0x7Fu) << PANO_ULPI_XFER_ADDR_SHIFT) |
+              (((u_int32_t)pid & 0xFu) << PANO_ULPI_XFER_PID_SHIFT) |
+              (dt ? PANO_ULPI_XFER_DATA1 : 0u) |
+              (has_data ? PANO_ULPI_XFER_HAS_DATA : 0u) |
+              ((pid == ULPI_PID_IN) ? PANO_ULPI_XFER_SEND_ACK : 0u);
+        PANO_ULPI_XFER = cmd;
+        if (ulpi_wait_idle(10000u) != 0)
+            return -1;
+
+        st = PANO_ULPI_STAT;
+        if ((st & PANO_ULPI_STAT_RX_OK) == 0u ||
+            (st & (PANO_ULPI_STAT_RX_TMO | PANO_ULPI_STAT_RX_CRC_ERR)) != 0u) {
+            if (single_shot)
+                return 0;
+            ulpi_delay_us(100u);
+            continue;
+        }
+
+        rx_pid = (u_int8_t)((st >> PANO_ULPI_STAT_RX_PID_SHIFT) & 0xFu);
+        if (rx_pid == ULPI_PID_STALL)
+            return -2;
+        if (rx_pid == ULPI_PID_NAK) {
+            if (single_shot)
+                return 0;
+            ulpi_delay_us(200u);
+            continue;
+        }
+        if (has_data) {
+            if (rx_pid != ULPI_PID_ACK) {
+                if (single_shot) return 0;
+                ulpi_delay_us(150u);
+                continue;
+            }
+            if (dt_io) *dt_io = (u_int8_t)(dt ^ 1u);
+            return (int)len;
+        } else {
+            u_int16_t rx_len;
+            if (rx_pid != ULPI_PID_DATA0 && rx_pid != ULPI_PID_DATA1) {
+                if (single_shot) return 0;
+                ulpi_delay_us(150u);
+                continue;
+            }
+            if (dt_io) {
+                u_int8_t exp_pid = dt ? ULPI_PID_DATA1 : ULPI_PID_DATA0;
+                if (rx_pid != exp_pid) {
+                    if (single_shot) return 0;
+                    ulpi_delay_us(100u);
+                    continue;
+                }
+            }
+            rx_len = (u_int16_t)((st >> PANO_ULPI_STAT_RX_LEN_SHIFT) & 0x7Fu);
+            if (rx_len > len) rx_len = len;
+            if (rx_len > 0u && buf)
+                ulpi_rd_rx((u_int8_t *)buf, rx_len);
+            if (dt_io) *dt_io = (u_int8_t)(dt ^ 1u);
+            return (int)rx_len;
+        }
+    }
+    return single_shot ? 0 : -1;
+}
+
+static int
+ulpi_ctrl_xfer(const struct ulpi_usb_dev *dev, u_int8_t bmRequestType,
+    u_int8_t bRequest, u_int16_t wValue, u_int16_t wIndex,
+    void *data, u_int16_t wLength)
+{
+    u_int8_t setup[8];
+    u_int8_t dt = 0;
+    u_int16_t mps;
+    u_int32_t done = 0;
+    int rc, dir_in;
+
+    setup[0] = bmRequestType;
+    setup[1] = bRequest;
+    setup[2] = (u_int8_t)(wValue & 0xFFu);
+    setup[3] = (u_int8_t)(wValue >> 8);
+    setup[4] = (u_int8_t)(wIndex & 0xFFu);
+    setup[5] = (u_int8_t)(wIndex >> 8);
+    setup[6] = (u_int8_t)(wLength & 0xFFu);
+    setup[7] = (u_int8_t)(wLength >> 8);
+
+    rc = ulpi_pkt_xfer(dev, 0, ULPI_PID_SETUP, &dt, setup, 8, 0);
+    if (rc < 0)
+        return rc;
+
+    mps = (dev && dev->ep0_mps >= 8u && dev->ep0_mps <= 64u) ? dev->ep0_mps : 64u;
+    dir_in = (bmRequestType & 0x80u) ? 1 : 0;
+    dt = 1;
+    while (done < wLength) {
+        u_int16_t chunk = (wLength - done > mps) ? mps : (u_int16_t)(wLength - done);
+        rc = ulpi_pkt_xfer(dev, 0, dir_in ? ULPI_PID_IN : ULPI_PID_OUT,
+            &dt, (u_int8_t *)data + done, chunk, 0);
+        if (rc < 0)
+            return rc;
+        done += (u_int32_t)rc;
+        if ((u_int16_t)rc < chunk)
+            break;
+    }
+
+    dt = 1;
+    rc = ulpi_pkt_xfer(dev, 0, dir_in ? ULPI_PID_OUT : ULPI_PID_IN, &dt, NULL, 0, 0);
+    if (rc < 0)
+        return rc;
+    return dir_in ? (int)done : (int)wLength;
+}
+
+/* -------------------------------------------------------------------------
+ * US QWERTY HID keymap & ukbd0 / ums0 ring buffer producers
+ * ------------------------------------------------------------------------- */
+static int
+hid_usage_to_ascii(u_int8_t usage, u_int8_t mods)
+{
+    static const char lower_alpha[] = "abcdefghijklmnopqrstuvwxyz";
+    static const char upper_alpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    static const char norm_digits[] = "1234567890";
+    static const char shift_digits[] = "!@#$%^&*()";
+    static const char norm_punct[] = "\r\x1b\b\t -=[]\\`;'`,./";
+    static const char shift_punct[] = "\r\x1b\b\t _+{}|~:\"~<>?";
+    int shift = ((mods & 0x22u) != 0);
+    int ctrl  = ((mods & 0x11u) != 0);
+
+    if (usage >= 0x04u && usage <= 0x1Du) {
+        int idx = usage - 0x04u;
+        int upper = shift ^ ukbd_caps_lock;
+        char c = upper ? upper_alpha[idx] : lower_alpha[idx];
+        if (ctrl)
+            return (idx + 1);
+        return (int)(u_int8_t)c;
+    }
+    if (usage >= 0x1Eu && usage <= 0x27u)
+        return (int)(u_int8_t)(shift ? shift_digits[usage - 0x1Eu] : norm_digits[usage - 0x1Eu]);
+    if (usage >= 0x28u && usage <= 0x38u)
+        return (int)(u_int8_t)(shift ? shift_punct[usage - 0x28u] : norm_punct[usage - 0x28u]);
+    return 0;
+}
+
+static void
+ukbd_enqueue_raw(const struct ukbd_event *ev)
+{
+    u_int32_t next = (ukbd_head + 1u) % HID_RING_CAP;
+    if (next == ukbd_tail)
+        ukbd_tail = (ukbd_tail + 1u) % HID_RING_CAP;
+    ukbd_ring[ukbd_head] = *ev;
+    ukbd_head = next;
+    wakeup((caddr_t)&ukbd_ring);
+    selwakeup(&ukbd_sel);
+}
+
+static void
+ukbd_dispatch_key(u_int8_t usage, u_int8_t mods, int pressed)
+{
+    struct ukbd_event ev;
+    int ascii = 0;
+
+    if (pressed && usage == 0x39u) {
+        ukbd_caps_lock ^= 1;
+        return;
+    }
+    if (pressed)
+        ascii = hid_usage_to_ascii(usage, mods);
+
+    ev.usage     = usage;
+    ev.modifiers = mods;
+    ev.pressed   = pressed ? 1 : 0;
+    ev.ascii     = (u_int8_t)(ascii & 0xFF);
+
+    if (ukbd_open_cnt > 0 || ukbd_mode == UKBD_MODE_RAW)
+        ukbd_enqueue_raw(&ev);
+
+    if (pressed && ukbd_mode == UKBD_MODE_TTY) {
+        if (ascii > 0) {
+            fbtty_input_char(ascii);
+        } else {
+            const char *seq = NULL;
+            switch (usage) {
+            case 0x4Cu: seq = "\x1b[3~"; break; /* Delete */
+            case 0x4Fu: seq = "\x1b[C"; break;  /* Right */
+            case 0x50u: seq = "\x1b[D"; break;  /* Left */
+            case 0x51u: seq = "\x1b[B"; break;  /* Down */
+            case 0x52u: seq = "\x1b[A"; break;  /* Up */
+            case 0x4Au: seq = "\x1b[H"; break;  /* Home */
+            case 0x4Du: seq = "\x1b[F"; break;  /* End */
+            default: break;
+            }
+            while (seq && *seq)
+                fbtty_input_char(*seq++);
+        }
+    }
+}
+
+static void
+ums_enqueue_event(const struct ums_event *ev)
+{
+    u_int16_t max_w = 640, max_h = 480;
+    int32_t nx, ny;
+    u_int32_t next;
+
+    fb_pano_get_bounds(&max_w, &max_h);
+    nx = (int32_t)ums_x + (int32_t)ev->dx;
+    ny = (int32_t)ums_y + (int32_t)ev->dy;
+    if (nx < 0) nx = 0;
+    if (ny < 0) ny = 0;
+    if (nx >= (int32_t)max_w) nx = (int32_t)max_w - 1;
+    if (ny >= (int32_t)max_h) ny = (int32_t)max_h - 1;
+    ums_x = (int16_t)nx;
+    ums_y = (int16_t)ny;
+    ums_buttons = ev->buttons;
+    fb_pano_cursor_move(ums_x, ums_y);
+
+    next = (ums_head + 1u) % HID_RING_CAP;
+    if (next == ums_tail)
+        ums_tail = (ums_tail + 1u) % HID_RING_CAP;
+    ums_ring[ums_head] = *ev;
+    ums_head = next;
+    wakeup((caddr_t)&ums_ring);
+    selwakeup(&ums_sel);
+}
+
+/* -------------------------------------------------------------------------
+ * Minimal HID Report Descriptor Parser & Report Decoder
+ * ------------------------------------------------------------------------- */
+static u_int32_t
+extract_bits_u(const u_int8_t *buf, u_int32_t len, u_int16_t off, u_int8_t sz)
+{
+    u_int32_t v = 0, i;
+    for (i = 0; i < sz; i++) {
+        u_int32_t bit = off + i;
+        u_int32_t byte_idx = bit >> 3;
+        if (byte_idx < len && ((buf[byte_idx] >> (bit & 7u)) & 1u))
+            v |= (1u << i);
+    }
+    return v;
+}
+
+static int32_t
+extract_bits_s(const u_int8_t *buf, u_int32_t len, const struct hid_field *f)
+{
+    u_int32_t v = extract_bits_u(buf, len, f->bit_offset, f->bit_size);
+    if (f->is_signed && f->bit_size > 0 && f->bit_size < 32 &&
+        (v & (1u << (f->bit_size - 1u))))
+        v |= ~((1u << f->bit_size) - 1u);
+    return (int32_t)v;
+}
+
+static struct hid_report_fmt *
+find_report_slot(struct ulpi_hid_ep *hep, u_int8_t rep_id)
+{
+    u_int8_t i;
+    for (i = 0; i < hep->report_count; i++) {
+        if (hep->reports[i].report_id == rep_id)
+            return &hep->reports[i];
+    }
+    if (hep->report_count >= HID_MAX_REPORTS)
+        return NULL;
+    i = hep->report_count++;
+    bzero(&hep->reports[i], sizeof(hep->reports[i]));
+    hep->reports[i].report_id = rep_id;
+    return &hep->reports[i];
+}
+
+static void
+parse_hid_report_desc(struct ulpi_hid_ep *hep, const u_int8_t *desc, u_int16_t dlen)
+{
+    struct {
+        u_int32_t page;
+        int32_t   lmin;
+        u_int32_t rsize;
+        u_int32_t rcount;
+        u_int8_t  rid;
+    } g, gstack[4];
+    u_int32_t usages[32], umin = 0, umax = 0;
+    u_int16_t ucnt = 0;
+    int has_range = 0, gsp = 0;
+    u_int16_t pos = 0;
+
+    bzero(&g, sizeof(g));
+    hep->report_count = 0;
+    hep->has_report_ids = 0;
+
+    while (pos < dlen) {
+        u_int8_t b = desc[pos++];
+        u_int8_t sz, type, tag;
+        u_int32_t val = 0, i;
+        int32_t sval = 0;
+
+        if (b == 0xFEu) {
+            if (pos + 2 <= dlen) pos += (u_int16_t)(2 + desc[pos]);
+            continue;
+        }
+        sz = (b & 3u) == 3u ? 4u : (b & 3u);
+        type = (b >> 2) & 3u;
+        tag  = (b >> 4) & 0xFu;
+        if (pos + sz > dlen)
+            break;
+        for (i = 0; i < sz; i++)
+            val |= ((u_int32_t)desc[pos + i]) << (8u * i);
+        pos += sz;
+        sval = (int32_t)val;
+        if (sz == 1 && (val & 0x80u)) sval |= (int32_t)0xFFFFFF00u;
+        else if (sz == 2 && (val & 0x8000u)) sval |= (int32_t)0xFFFF0000u;
+
+        if (type == 1u) {
+            switch (tag) {
+            case 0x0u: g.page   = val; break;
+            case 0x1u: g.lmin   = sval; break;
+            case 0x7u: g.rsize  = val; break;
+            case 0x8u: g.rid    = (u_int8_t)val; break;
+            case 0x9u: g.rcount = val; break;
+            case 0xAu: if (gsp < 4) gstack[gsp++] = g; break;
+            case 0xBu: if (gsp > 0) g = gstack[--gsp]; break;
+            default: break;
+            }
+        } else if (type == 2u) {
+            if (tag == 0x0u && ucnt < 32u)
+                usages[ucnt++] = (sz <= 2 && (val >> 16) == 0) ? ((g.page << 16) | val) : val;
+            else if (tag == 0x1u) { umin = val; has_range = 1; }
+            else if (tag == 0x2u) { umax = val; has_range = 1; }
+        } else if (type == 0u) {
+            if (tag == 0x8u && g.rsize > 0 && g.rsize <= 32 && g.rcount > 0 && g.rcount <= 256) {
+                struct hid_report_fmt *rep = find_report_slot(hep, g.rid);
+                if (rep) {
+                    u_int16_t base;
+                    if (g.rid != 0u) {
+                        hep->has_report_ids = 1;
+                        if (rep->total_bits < 8) rep->total_bits = 8;
+                    }
+                    base = rep->total_bits;
+                    rep->total_bits += (u_int16_t)(g.rsize * g.rcount);
+                    if (!(val & 1u)) {
+                        int is_var = (val & 2u) != 0;
+                        int is_rel = (val & 4u) != 0;
+                        u_int16_t gp = (u_int16_t)(g.page & 0xFFFFu);
+                        if (!is_var && gp == 0x07u && g.rsize == 8u && rep->key_array_count == 0) {
+                            rep->key_array_bit_offset = base;
+                            rep->key_array_count = (u_int8_t)(g.rcount > 6u ? 6u : g.rcount);
+                            rep->kinds |= 1u;
+                        } else if (is_var) {
+                            for (i = 0; i < g.rcount; i++) {
+                                u_int32_t fu = has_range
+                                    ? (((umin >> 16) ? umin : ((g.page << 16) | umin)) + i)
+                                    : (ucnt ? usages[i < ucnt ? i : ucnt - 1u] : (g.page << 16));
+                                u_int16_t page = (u_int16_t)(fu >> 16);
+                                u_int16_t u    = (u_int16_t)(fu & 0xFFFFu);
+                                u_int16_t off  = (u_int16_t)(base + i * g.rsize);
+                                if (has_range && u > (((umin >> 16) ? umax : umax) & 0xFFFFu))
+                                    u = (u_int16_t)(umax & 0xFFFFu);
+                                if (page == 0x07u && g.rsize == 1u) {
+                                    if (u == 0xE0u && !rep->has_mod_bits && i + 8 <= g.rcount) {
+                                        rep->has_mod_bits = 1;
+                                        rep->mod_bit_offset = off;
+                                        rep->kinds |= 1u;
+                                    } else if (i == 0 && u <= 0x04u && g.rcount >= 64u && !rep->nkro_present) {
+                                        rep->nkro_present = 1;
+                                        rep->nkro_usage_min = (u_int8_t)u;
+                                        rep->nkro_bit_offset = off;
+                                        rep->nkro_bit_count = (u_int16_t)(g.rcount > 256u ? 256u : g.rcount);
+                                        rep->kinds |= 1u;
+                                    }
+                                } else if (page == 0x09u && g.rsize == 1u && u >= 1u && u <= HID_MAX_BUTTONS) {
+                                    u_int8_t bi = (u_int8_t)(u - 1u);
+                                    if (rep->button_count <= bi) rep->button_count = bi + 1u;
+                                    rep->button_bit_offset[bi] = off;
+                                    rep->kinds |= 2u;
+                                } else if (page == 0x01u && is_rel) {
+                                    struct hid_field *fld = (u == 0x30u) ? &rep->rel_x :
+                                                            (u == 0x31u) ? &rep->rel_y :
+                                                            (u == 0x38u) ? &rep->wheel_v : NULL;
+                                    if (fld) {
+                                        fld->present = 1;
+                                        fld->bit_offset = off;
+                                        fld->bit_size = (u_int8_t)g.rsize;
+                                        fld->is_signed = (g.lmin < 0) ? 1 : 0;
+                                        rep->kinds |= 2u;
+                                    }
+                                } else if (page == 0x0Cu && u == 0x0238u && is_rel) {
+                                    rep->wheel_h.present = 1;
+                                    rep->wheel_h.bit_offset = off;
+                                    rep->wheel_h.bit_size = (u_int8_t)g.rsize;
+                                    rep->wheel_h.is_signed = (g.lmin < 0) ? 1 : 0;
+                                    rep->kinds |= 2u;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ucnt = 0;
+            has_range = 0;
+        }
+    }
+}
+
+static void
+decode_hid_packet(struct ulpi_hid_ep *hep, const u_int8_t *buf, u_int32_t len)
+{
+    struct hid_report_fmt *rep = NULL;
+    u_int8_t i;
+
+    if (len == 0u)
+        return;
+
+    if (hep->report_count > 0u) {
+        u_int8_t rid = hep->has_report_ids ? buf[0] : 0u;
+        for (i = 0; i < hep->report_count; i++) {
+            if (hep->reports[i].report_id == rid) {
+                rep = &hep->reports[i];
+                break;
+            }
+        }
+    }
+
+    if (!rep) {
+        /* Boot protocol fallback */
+        if (hep->proto == 1u && len >= 3u) {
+            u_int8_t mods = buf[0];
+            for (i = 2u; i < 8u && i < len; i++) {
+                u_int8_t k = buf[i];
+                int seen = 0, j;
+                if (k < 4u) continue;
+                for (j = 0; j < 6; j++)
+                    if (hep->last_keys[j] == k) seen = 1;
+                if (!seen)
+                    ukbd_dispatch_key(k, mods, 1);
+            }
+            for (i = 0; i < 6u; i++) {
+                u_int8_t oldk = hep->last_keys[i];
+                int still = 0;
+                u_int32_t j;
+                if (oldk < 4u) continue;
+                for (j = 2u; j < 8u && j < len; j++)
+                    if (buf[j] == oldk) still = 1;
+                if (!still)
+                    ukbd_dispatch_key(oldk, mods, 0);
+                hep->last_keys[i] = (i + 2u < len) ? buf[i + 2u] : 0u;
+            }
+            hep->last_mods = mods;
+        } else if (hep->proto == 2u && len >= 3u) {
+            struct ums_event ev;
+            ev.buttons = buf[0] & 0x1Fu;
+            ev.dx      = (int8_t)buf[1];
+            ev.dy      = (int8_t)buf[2];
+            ev.dz      = (len >= 4u) ? (int8_t)buf[3] : 0;
+            ev.dw      = 0;
+            ev.flags   = 0;
+            ums_enqueue_event(&ev);
+        }
+        return;
+    }
+
+    if (rep->kinds & 1u) {
+        u_int8_t mods = rep->has_mod_bits
+            ? (u_int8_t)extract_bits_u(buf, len, rep->mod_bit_offset, 8) : 0u;
+        u_int8_t cur_keys[6];
+        bzero(cur_keys, sizeof(cur_keys));
+        for (i = 0; i < rep->key_array_count && i < 6u; i++)
+            cur_keys[i] = (u_int8_t)extract_bits_u(buf, len,
+                (u_int16_t)(rep->key_array_bit_offset + i * 8u), 8);
+        for (i = 0; i < rep->key_array_count && i < 6u; i++) {
+            u_int8_t k = cur_keys[i], j;
+            int seen = 0;
+            if (k < 4u) continue;
+            for (j = 0; j < 6u; j++)
+                if (hep->last_keys[j] == k) seen = 1;
+            if (!seen) ukbd_dispatch_key(k, mods, 1);
+        }
+        for (i = 0; i < 6u; i++) {
+            u_int8_t oldk = hep->last_keys[i], j;
+            int still = 0;
+            if (oldk < 4u) continue;
+            for (j = 0; j < 6u; j++)
+                if (cur_keys[j] == oldk) still = 1;
+            if (!still) ukbd_dispatch_key(oldk, mods, 0);
+            hep->last_keys[i] = cur_keys[i];
+        }
+        if (rep->nkro_present) {
+            u_int16_t b;
+            for (b = 0; b < rep->nkro_bit_count && b < 256u; b++) {
+                u_int8_t bit = (u_int8_t)extract_bits_u(buf, len,
+                    (u_int16_t)(rep->nkro_bit_offset + b), 1);
+                u_int8_t prev = (hep->last_nkro[b >> 3] >> (b & 7u)) & 1u;
+                if (bit && !prev)
+                    ukbd_dispatch_key((u_int8_t)(rep->nkro_usage_min + b), mods, 1);
+                else if (!bit && prev)
+                    ukbd_dispatch_key((u_int8_t)(rep->nkro_usage_min + b), mods, 0);
+                if (bit) hep->last_nkro[b >> 3] |= (u_int8_t)(1u << (b & 7u));
+                else     hep->last_nkro[b >> 3] &= (u_int8_t)~(1u << (b & 7u));
+            }
+        }
+        hep->last_mods = mods;
+    }
+
+    if (rep->kinds & 2u) {
+        struct ums_event ev;
+        bzero(&ev, sizeof(ev));
+        for (i = 0; i < rep->button_count && i < HID_MAX_BUTTONS; i++) {
+            if (extract_bits_u(buf, len, rep->button_bit_offset[i], 1))
+                ev.buttons |= (u_int8_t)(1u << i);
+        }
+        if (rep->rel_x.present)  ev.dx = (int16_t)extract_bits_s(buf, len, &rep->rel_x);
+        if (rep->rel_y.present)  ev.dy = (int16_t)extract_bits_s(buf, len, &rep->rel_y);
+        if (rep->wheel_v.present) ev.dz = (int8_t)extract_bits_s(buf, len, &rep->wheel_v);
+        if (rep->wheel_h.present) ev.dw = (int8_t)extract_bits_s(buf, len, &rep->wheel_h);
+        ums_enqueue_event(&ev);
+    }
+}
+
+static int
+ulpi_alloc_slot(void)
+{
+    int i;
+    for (i = 0; i < (int)USB_MAX_DEVS; i++) {
+        if (usb_devs[i].addr == 0)
+            return i;
+    }
+    return -1;
+}
+
+static void ulpi_enum_dev __P((u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int depth));
+
+static void
+ulpi_enum_dev(u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int depth)
+{
+    int idx;
+    struct ulpi_usb_dev *dev;
+    u_int8_t ddesc[18], cfg[256];
+    u_int16_t tot;
+    u_int32_t pos = 0;
+    u_int8_t cur_if = 0, cur_alt = 0, cur_cls = 0, cur_prt = 0;
+    u_int16_t cur_rlen = 0;
+    u_int8_t i;
+
+    if (depth > 3 || (idx = ulpi_alloc_slot()) < 0)
+        return;
+
+    dev = &usb_devs[idx];
+    bzero(dev, sizeof(*dev));
+    dev->speed       = speed;
+    dev->ep0_mps     = (speed == USB_SPEED_LOW) ? 8u : 64u;
+    dev->parent_addr = parent_addr;
+    dev->parent_port = parent_port;
+
+    if (ulpi_ctrl_xfer(dev, 0x80u, 0x06u, 0x0100u, 0u, ddesc, 8u) < 8)
+        goto fail;
+    if (ddesc[7] >= 8u && ddesc[7] <= 64u)
+        dev->ep0_mps = ddesc[7];
+
+    {
+        u_int8_t new_addr = (u_int8_t)(idx + 1);
+        if (ulpi_ctrl_xfer(dev, 0x00u, 0x05u, new_addr, 0u, NULL, 0u) < 0)
+            goto fail;
+        dev->addr = new_addr;
+    }
+    ulpi_delay_ms(4u);
+
+    if (ulpi_ctrl_xfer(dev, 0x80u, 0x06u, 0x0100u, 0u, ddesc, 18u) < 18)
+        goto fail;
+    dev->vid = (u_int16_t)ddesc[8] | ((u_int16_t)ddesc[9] << 8);
+    dev->pid = (u_int16_t)ddesc[10] | ((u_int16_t)ddesc[11] << 8);
+    if (ddesc[4] == 0x09u)
+        dev->is_hub = 1;
+
+    if (ulpi_ctrl_xfer(dev, 0x80u, 0x06u, 0x0200u, 0u, cfg, 9u) < 9)
+        goto fail;
+    tot = (u_int16_t)cfg[2] | ((u_int16_t)cfg[3] << 8);
+    if (tot > sizeof(cfg)) tot = sizeof(cfg);
+    if (ulpi_ctrl_xfer(dev, 0x80u, 0x06u, 0x0200u, 0u, cfg, tot) < 9)
+        goto fail;
+
+    while (pos + 2u <= tot) {
+        u_int8_t dlen = cfg[pos], dtype = cfg[pos + 1u];
+        if (dlen < 2u || pos + dlen > tot)
+            break;
+        if (dtype == 4u && dlen >= 9u) {
+            cur_if  = cfg[pos + 2u];
+            cur_alt = cfg[pos + 3u];
+            cur_cls = cfg[pos + 5u];
+            cur_prt = cfg[pos + 7u];
+            cur_rlen = 0;
+            if (cur_cls == 0x09u) dev->is_hub = 1;
+        } else if (dtype == 0x21u && dlen >= 9u && cur_cls == 0x03u && cur_alt == 0u) {
+            u_int8_t ndesc = cfg[pos + 5u], d;
+            for (d = 0; d < ndesc && (6u + d * 3u + 3u) <= dlen; d++) {
+                u_int32_t doff = pos + 6u + d * 3u;
+                if (cfg[doff] == 0x22u)
+                    cur_rlen = (u_int16_t)cfg[doff + 1u] | ((u_int16_t)cfg[doff + 2u] << 8);
+            }
+        } else if (dtype == 5u && dlen >= 7u && cur_alt == 0u &&
+                   cur_cls == 0x03u && (cfg[pos + 3u] & 3u) == 3u && (cfg[pos + 2u] & 0x80u)) {
+            if (dev->hid_ep_count < USB_MAX_HID_EPS) {
+                struct ulpi_hid_ep *hep = &dev->hid_eps[dev->hid_ep_count++];
+                u_int16_t mps = (u_int16_t)cfg[pos + 4u] | ((u_int16_t)(cfg[pos + 5u] & 7u) << 8);
+                bzero(hep, sizeof(*hep));
+                hep->active    = 1;
+                hep->iface     = cur_if;
+                hep->proto     = cur_prt;
+                hep->ep_in     = cfg[pos + 2u];
+                hep->mps_in    = (mps > 0 && mps <= 64u) ? (u_int8_t)mps : 8u;
+                hep->rdesc_len = cur_rlen;
+            }
+        }
+        pos += dlen;
+    }
+
+    (void)ulpi_ctrl_xfer(dev, 0x00u, 0x09u, cfg[5], 0u, NULL, 0u);
+    ulpi_delay_ms(4u);
+
+    for (i = 0; i < dev->hid_ep_count; i++) {
+        struct ulpi_hid_ep *hep = &dev->hid_eps[i];
+        static u_int8_t rdesc[512];
+        u_int16_t want = (hep->rdesc_len > sizeof(rdesc)) ? (u_int16_t)sizeof(rdesc) : hep->rdesc_len;
+        (void)ulpi_ctrl_xfer(dev, 0x21u, 0x0Au, 0u, hep->iface, NULL, 0u);
+        if (want > 0u) {
+            int got = ulpi_ctrl_xfer(dev, 0x81u, 0x06u, 0x2200u, hep->iface, rdesc, want);
+            if (got > 0)
+                parse_hid_report_desc(hep, rdesc, (u_int16_t)got);
+        }
+        printf("ukbd/ums: addr=%u ep=0x%02x vid=0x%04x pid=0x%04x proto=%u\n",
+            dev->addr, hep->ep_in, dev->vid, dev->pid, hep->proto);
+    }
+
+    if (dev->is_hub) {
+        u_int8_t hdesc[16];
+        u_int8_t nports, p;
+        u_int32_t pgood_ms;
+        bzero(hdesc, sizeof(hdesc));
+        if (ulpi_ctrl_xfer(dev, 0xA0u, 0x06u, 0x2900u, 0u, hdesc, 9u) < 7)
+            return;
+        nports = (hdesc[2] > 7u) ? 7u : hdesc[2];
+        dev->hub_ports = nports;
+        pgood_ms = (u_int32_t)hdesc[5] * 2u;
+        if (pgood_ms < 250u) pgood_ms = 250u;
+        for (p = 1u; p <= nports; p++)
+            (void)ulpi_ctrl_xfer(dev, 0x23u, 0x03u, 8u, p, NULL, 0u);
+        ulpi_delay_ms(pgood_ms);
+
+        for (p = 1u; p <= nports; p++) {
+            u_int8_t pst[4] = {0, 0, 0, 0};
+            u_int16_t ps;
+            int t;
+            if (ulpi_ctrl_xfer(dev, 0xA3u, 0x00u, 0u, p, pst, 4u) < 4)
+                continue;
+            ps = (u_int16_t)pst[0] | ((u_int16_t)pst[1] << 8);
+            if ((ps & 1u) == 0u)
+                continue;
+            (void)ulpi_ctrl_xfer(dev, 0x23u, 0x01u, 16u, p, NULL, 0u);
+            (void)ulpi_ctrl_xfer(dev, 0x23u, 0x03u, 4u, p, NULL, 0u);
+            ulpi_delay_ms(50u);
+            for (t = 0; t < 15; t++) {
+                if (ulpi_ctrl_xfer(dev, 0xA3u, 0x00u, 0u, p, pst, 4u) >= 4) {
+                    ps = (u_int16_t)pst[0] | ((u_int16_t)pst[1] << 8);
+                    if ((ps & (1u << 4)) == 0u && (ps & (1u << 1)) != 0u)
+                        break;
+                }
+                ulpi_delay_ms(5u);
+            }
+            (void)ulpi_ctrl_xfer(dev, 0x23u, 0x01u, 20u, p, NULL, 0u);
+            ulpi_delay_ms(20u);
+            ulpi_enum_dev((ps & (1u << 9)) ? USB_SPEED_LOW : USB_SPEED_FULL,
+                dev->addr, p, depth + 1);
+        }
+    }
+    return;
+
+fail:
+    bzero(dev, sizeof(*dev));
+}
+
+static void
+ulpi_poll_tick(void *arg)
+{
+    u_int8_t buf[64];
+    int i, j;
+
+    (void)arg;
+    if (!ulpi_host_online)
+        return;
+
+    for (i = 0; i < (int)USB_MAX_DEVS; i++) {
+        struct ulpi_usb_dev *dev = &usb_devs[i];
+        if (dev->addr == 0)
+            continue;
+        for (j = 0; j < dev->hid_ep_count; j++) {
+            struct ulpi_hid_ep *hep = &dev->hid_eps[j];
+            int rc;
+            if (!hep->active)
+                continue;
+            rc = ulpi_pkt_xfer(dev, hep->ep_in & 0xFu, ULPI_PID_IN,
+                &hep->dt_in, buf, hep->mps_in, 1);
+            if (rc > 0)
+                decode_hid_packet(hep, buf, (u_int32_t)rc);
+        }
+    }
+
+    ulpi_poll_ticks++;
+    timeout(ulpi_poll_tick, NULL, 2);
+}
+
+void
+ulpi_pano_attach(int unit)
+{
+    u_int32_t gpio_keep, st, ls;
+    int vid_lo, vid_hi;
+
+    if (unit != 0)
+        return;
+
+    bzero(usb_devs, sizeof(usb_devs));
+    if (PANO_ULPI_ID != PANO_ULPI_ID_MAGIC) {
+        printf("ulpi0: controller not present\n");
+        return;
+    }
+
+    gpio_keep = (PANO_GPIO_OUT & ~(PANO_GPIO_USB_RST_N | PANO_GPIO_UHUB_RST_N)) |
+                PANO_GPIO_ETH_RST_N;
+    PANO_UHUB_I2C_OUT = 0u;
+    PANO_GPIO_OUT     = gpio_keep;
+    PANO_ULPI_CTRL    = 0u;
+    ulpi_delay_ms(2u);
+
+    PANO_GPIO_OUT  = gpio_keep | PANO_GPIO_USB_RST_N;
+    PANO_ULPI_CTRL = PANO_ULPI_CTRL_PHY_RST_N;
+    ulpi_delay_ms(5u);
+
+    vid_lo = ulpi_phy_read(0x00u);
+    if (vid_lo < 0) {
+        printf("ulpi0 at 0x%08x: PHY not ready (polling disabled)\n", PANO_ULPI_BASE);
+        return;
+    }
+    vid_hi = ulpi_phy_read(0x01u);
+
+    (void)ulpi_phy_write(ULPI_REG_FUNC_CTRL, 0x45u);
+    (void)ulpi_phy_write(ULPI_REG_OTG_CTRL,  0x06u);
+
+    PANO_GPIO_OUT     = gpio_keep | PANO_GPIO_UHUB_RST_N | PANO_GPIO_USB_RST_N;
+    PANO_UHUB_I2C_OUT = PANO_UHUB_I2C_SCL_OE_N | PANO_UHUB_I2C_SDA_OE_N;
+    ulpi_delay_ms(50u);
+
+    st = PANO_ULPI_STAT;
+    ls = (st & PANO_ULPI_STAT_LINE_MASK) >> PANO_ULPI_STAT_LINE_SHIFT;
+    ulpi_host_online = 1;
+
+    if (ls != 0u) {
+        PANO_ULPI_CTRL = PANO_ULPI_CTRL_PHY_RST_N;
+        (void)ulpi_phy_write(ULPI_REG_FUNC_CTRL, 0x50u);
+        ulpi_delay_ms(20u);
+        (void)ulpi_phy_write(ULPI_REG_FUNC_CTRL, 0x45u);
+        PANO_ULPI_CTRL = PANO_ULPI_CTRL_PHY_RST_N | PANO_ULPI_CTRL_SOF_EN;
+        ulpi_delay_ms(20u);
+        ulpi_enum_dev(USB_SPEED_FULL, 0u, 1u, 0);
+    }
+
+    printf("ulpi0 at 0x%08x irq 3 (PHY 0x%04x)\n", PANO_ULPI_BASE,
+        ((vid_hi & 0xFF) << 8) | (vid_lo & 0xFF));
+    timeout(ulpi_poll_tick, NULL, 2);
+}
+
+/* -------------------------------------------------------------------------
+ * /dev/ukbd0 (major 20)
+ * ------------------------------------------------------------------------- */
+int
+ukbdopen(dev_t dev, int flag, int mode, struct proc *p)
+{
+    if (minor(dev) != 0)
+        return ENXIO;
+    ukbd_open_cnt++;
+    return 0;
+}
+
+int
+ukbdclose(dev_t dev, int flag, int mode, struct proc *p)
+{
+    if (minor(dev) != 0)
+        return ENXIO;
+    if (ukbd_open_cnt > 0)
+        ukbd_open_cnt--;
+    if (ukbd_open_cnt == 0)
+        ukbd_mode = UKBD_MODE_TTY;
+    return 0;
+}
+
+int
+ukbdread(dev_t dev, struct uio *uio, int flag)
+{
+    int s, error = 0;
+
+    if (minor(dev) != 0)
+        return ENXIO;
+
+    s = spltty();
+    while (ukbd_head == ukbd_tail) {
+        if (flag & FNONBLOCK) {
+            splx(s);
+            return EWOULDBLOCK;
+        }
+        error = tsleep((caddr_t)&ukbd_ring, PZERO | PCATCH, "ukbd", 0);
+        if (error) {
+            splx(s);
+            return error;
+        }
+    }
+    while (ukbd_head != ukbd_tail && uio->uio_resid >= (int)sizeof(struct ukbd_event)) {
+        struct ukbd_event ev = ukbd_ring[ukbd_tail];
+        ukbd_tail = (ukbd_tail + 1u) % HID_RING_CAP;
+        splx(s);
+        error = uiomove((caddr_t)&ev, sizeof(ev), uio);
+        s = spltty();
+        if (error)
+            break;
+    }
+    splx(s);
+    return error;
+}
+
+int
+ukbdioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p)
+{
+    int s;
+
+    if (minor(dev) != 0)
+        return ENXIO;
+    switch (cmd) {
+    case UKBDIOC_SETMODE: {
+        int m = *(int *)data;
+        if (m != UKBD_MODE_TTY && m != UKBD_MODE_RAW)
+            return EINVAL;
+        ukbd_mode = m;
+        return 0;
+    }
+    case UKBDIOC_GETMODE:
+        *(int *)data = ukbd_mode;
+        return 0;
+    case UKBDIOC_INJECT: {
+        struct ukbd_event *ev = (struct ukbd_event *)data;
+        s = spltty();
+        ukbd_dispatch_key(ev->usage, ev->modifiers, ev->pressed);
+        splx(s);
+        return 0;
+    }
+    default:
+        return ENOTTY;
+    }
+}
+
+int
+ukbdselect(dev_t dev, int rw, struct proc *p)
+{
+    int s, ready = 0;
+
+    if (minor(dev) != 0)
+        return 0;
+    s = spltty();
+    if (rw == FREAD) {
+        if (ukbd_head != ukbd_tail)
+            ready = 1;
+        else
+            selrecord(p, &ukbd_sel);
+    }
+    splx(s);
+    return ready;
+}
+
+/* -------------------------------------------------------------------------
+ * /dev/ums0 (major 21)
+ * ------------------------------------------------------------------------- */
+int
+umsopen(dev_t dev, int flag, int mode, struct proc *p)
+{
+    if (minor(dev) != 0)
+        return ENXIO;
+    ums_open_cnt++;
+    return 0;
+}
+
+int
+umsclose(dev_t dev, int flag, int mode, struct proc *p)
+{
+    if (minor(dev) != 0)
+        return ENXIO;
+    if (ums_open_cnt > 0)
+        ums_open_cnt--;
+    if (ums_open_cnt == 0)
+        ums_proto = UMS_PROTO_EVENT;
+    return 0;
+}
+
+int
+umsread(dev_t dev, struct uio *uio, int flag)
+{
+    int s, error = 0;
+    int esz = (ums_proto == UMS_PROTO_IMPS2) ? 4 : (int)sizeof(struct ums_event);
+
+    if (minor(dev) != 0)
+        return ENXIO;
+
+    s = spltty();
+    while (ums_head == ums_tail) {
+        if (flag & FNONBLOCK) {
+            splx(s);
+            return EWOULDBLOCK;
+        }
+        error = tsleep((caddr_t)&ums_ring, PZERO | PCATCH, "ums", 0);
+        if (error) {
+            splx(s);
+            return error;
+        }
+    }
+    while (ums_head != ums_tail && uio->uio_resid >= esz) {
+        struct ums_event ev = ums_ring[ums_tail];
+        ums_tail = (ums_tail + 1u) % HID_RING_CAP;
+        splx(s);
+        if (ums_proto == UMS_PROTO_IMPS2) {
+            int dy_ps2 = -ev.dy;
+            u_int8_t pkt[4];
+            pkt[0] = (u_int8_t)(0x08u | (ev.buttons & 0x07u) |
+                                (ev.dx < 0 ? 0x10u : 0u) |
+                                (dy_ps2 < 0 ? 0x20u : 0u));
+            pkt[1] = (u_int8_t)(ev.dx & 0xFF);
+            pkt[2] = (u_int8_t)(dy_ps2 & 0xFF);
+            pkt[3] = (u_int8_t)(ev.dz & 0xFF);
+            error = uiomove((caddr_t)pkt, 4, uio);
+        } else {
+            error = uiomove((caddr_t)&ev, sizeof(ev), uio);
+        }
+        s = spltty();
+        if (error)
+            break;
+    }
+    splx(s);
+    return error;
+}
+
+int
+umsioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p)
+{
+    int s;
+
+    if (minor(dev) != 0)
+        return ENXIO;
+    switch (cmd) {
+    case UMSIOC_SETPROTO: {
+        int pr = *(int *)data;
+        if (pr != UMS_PROTO_EVENT && pr != UMS_PROTO_IMPS2)
+            return EINVAL;
+        ums_proto = pr;
+        return 0;
+    }
+    case UMSIOC_GETPOS: {
+        struct ums_pos *pos = (struct ums_pos *)data;
+        pos->x = ums_x;
+        pos->y = ums_y;
+        pos->buttons = ums_buttons;
+        pos->pad = 0;
+        return 0;
+    }
+    case UMSIOC_INJECT: {
+        struct ums_event *ev = (struct ums_event *)data;
+        s = spltty();
+        ums_enqueue_event(ev);
+        splx(s);
+        return 0;
+    }
+    default:
+        return ENOTTY;
+    }
+}
+
+int
+umsselect(dev_t dev, int rw, struct proc *p)
+{
+    int s, ready = 0;
+
+    if (minor(dev) != 0)
+        return 0;
+    s = spltty();
+    if (rw == FREAD) {
+        if (ums_head != ums_tail)
+            ready = 1;
+        else
+            selrecord(p, &ums_sel);
+    }
+    splx(s);
+    return ready;
+}

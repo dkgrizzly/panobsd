@@ -53,6 +53,8 @@ file /bin/stty
 mode 0755
 file /usr/bin/uname
 mode 0755
+file /usr/bin/fbtest
+mode 0755
 
 file /etc/rc
 mode 0755
@@ -98,6 +100,26 @@ minor 12
 cdev /dev/uart0
 mode 0660
 major 17
+minor 0
+
+cdev /dev/fb0
+mode 0660
+major 18
+minor 0
+
+cdev /dev/ttyv0
+mode 0620
+major 19
+minor 0
+
+cdev /dev/ukbd0
+mode 0660
+major 20
+minor 0
+
+cdev /dev/ums0
+mode 0660
+major 21
 minor 0
 
 bdev /dev/md0a

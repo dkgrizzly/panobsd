@@ -615,17 +615,28 @@ handle_syscall(struct proc *p, int *tf)
 
     if (code == SYS_syscall || code == SYS___syscall) {
         int shift = (code == SYS___syscall) ? 2 : 1;
+        int nreg = 8 - shift;
+        int regargs[8];
+        int j;
+
+        regargs[0] = tf[TF_A0];
+        regargs[1] = tf[TF_A1];
+        regargs[2] = tf[TF_A2];
+        regargs[3] = tf[TF_A3];
+        regargs[4] = tf[TF_A4];
+        regargs[5] = tf[TF_A5];
+        regargs[6] = tf[TF_A6];
+        regargs[7] = tf[TF_T1];
+
         code = (unsigned int)tf[TF_A0];
         callp = (code >= (unsigned)nsysent) ? &sysent[SYS_syscall] : &sysent[code];
-        {
-            int j;
-            for (j = 0; j < 6 - shift; j++)
-                args.i[j] = tf[TF_A0 + shift + j];
-            if (callp->sy_argsize > (6 - shift) * (int)sizeof(int)) {
-                error = copyin((void *)tf[TF_SP],
-                    &args.i[6 - shift],
-                    callp->sy_argsize - (6 - shift) * sizeof(int));
-            }
+        for (j = 0; j < nreg; j++)
+            args.i[j] = regargs[shift + j];
+        if (callp->sy_argsize > nreg * (int)sizeof(int)) {
+            int rem = callp->sy_argsize - nreg * (int)sizeof(int);
+            if (rem > (8 - nreg) * (int)sizeof(int))
+                rem = (8 - nreg) * (int)sizeof(int);
+            error = copyin((void *)tf[TF_SP], &args.i[nreg], (u_int)rem);
         }
     } else {
         callp = (code >= (unsigned)nsysent) ? &sysent[SYS_syscall] : &sysent[code];
@@ -635,9 +646,9 @@ handle_syscall(struct proc *p, int *tf)
         args.i[3] = tf[TF_A3];
         args.i[4] = tf[TF_A4];
         args.i[5] = tf[TF_A5];
-        if (callp->sy_argsize > 6 * (int)sizeof(int)) {
-            error = copyin((void *)tf[TF_SP], &args.i[6],
-                callp->sy_argsize - 6 * sizeof(int));
+        args.i[6] = tf[TF_A6];
+        if (callp->sy_argsize > 7 * (int)sizeof(int)) {
+            error = copyin((void *)tf[TF_SP], &args.i[7], sizeof(int));
         }
     }
 

@@ -30,6 +30,7 @@ extern struct tty *constty;
 extern int  uart_getc __P((dev_t));
 extern void uart_putc __P((dev_t, int));
 extern void uart_cninit __P((void));
+extern void fbcon_putc __P((int));
 
 dev_t cn_dev = makedev(17, 0);
 
@@ -104,5 +105,6 @@ cnputc(int c)
         if (c == '\n')
             uart_putc(cn_dev, '\r');
         uart_putc(cn_dev, c);
+        fbcon_putc(c);
     }
 }

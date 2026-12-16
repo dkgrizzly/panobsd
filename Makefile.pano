@@ -332,7 +332,7 @@ test-m2-verilator: boot-rom $(BUILD_DIR)/flash_m2_sim.hex sim/verilator/soc_g2_s
 		sim/verilator/tb_soc_m2_boot.cpp
 	./obj_dir/m2_boot/Vsoc_g2_sim_top
 
-.PHONY: kernel userland ramdisk test-m3-kernel-verilator test-m3-shell-verilator
+.PHONY: kernel userland ramdisk test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator
 kernel: $(BUILD_DIR)
 	$(MAKE) -f sys/riscv/conf/kernel.mk TOPDIR=$(CURDIR) KBUILD=$(CURDIR)/$(BUILD_DIR)/kernel RVPREFIX=$(RV_PREFIX)
 
@@ -372,6 +372,20 @@ test-m3-shell-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/
 		sim/models/ddr2_model.v sim/models/m25p80_model.v \
 		sim/verilator/tb_soc_m3_shell.cpp
 	./obj_dir/m3_shell/Vsoc_g2_sim_top
+
+test-m4-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m4_fb_hid.cpp
+	@mkdir -p obj_dir/m4_fb_hid
+	$(VERILATOR) --cc --exe --build -j 4 -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/boot.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_m3_shell.hex"' \
+		$(HAZARD3_INC) --top-module soc_g2_sim_top -Mdir obj_dir/m4_fb_hid \
+		sim/verilator/soc_g2_sim_top.v $(SOC_SRCS) $(DDR2_SRCS) \
+		sim/models/ddr2_model.v sim/models/m25p80_model.v \
+		sim/verilator/tb_soc_m4_fb_hid.cpp
+	./obj_dir/m4_fb_hid/Vsoc_g2_sim_top
 
 $(BUILD_DIR)/m3_smoke_ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool
 	$(BUILD_DIR)/ufstool --new --size=256 $@

@@ -160,6 +160,23 @@ dev_type_open(fdopen);
 cdev_decl(md);
 #include "uart.h"
 cdev_decl(uart);
+#include "fb.h"
+cdev_decl(fb);
+cdev_decl(fbtty);
+#include "ulpi.h"
+cdev_decl(ukbd);
+cdev_decl(ums);
+
+#define cdev_fb_init(c,n) { \
+    dev_init(c,n,open), dev_init(c,n,close), dev_init(c,n,read), \
+    dev_init(c,n,write), dev_init(c,n,ioctl), (dev_type_stop((*))) nullop, \
+    (dev_type_reset((*))) nullop, 0, seltrue, dev_init(c,n,map), 0 }
+
+#define cdev_hid_init(c,n) { \
+    dev_init(c,n,open), dev_init(c,n,close), dev_init(c,n,read), \
+    (dev_type_write((*))) enodev, dev_init(c,n,ioctl), \
+    (dev_type_stop((*))) nullop, (dev_type_reset((*))) nullop, 0, \
+    dev_init(c,n,select), (dev_type_map((*))) enodev, 0 }
 
 struct cdevsw cdevsw[] = {
     cdev_cn_init(1, cn),            /* 0: virtual console */
@@ -180,6 +197,10 @@ struct cdevsw cdevsw[] = {
     cdev_notdef(),                  /* 15 */
     cdev_notdef(),                  /* 16 */
     cdev_tty_init(NUART, uart),     /* 17: uart_pano console UART */
+    cdev_fb_init(NFB, fb),          /* 18: /dev/fb0 framebuffer + blitter */
+    cdev_tty_init(NFB, fbtty),      /* 19: /dev/ttyv0 VT100 fb console */
+    cdev_hid_init(NULPI, ukbd),     /* 20: /dev/ukbd0 USB HID keyboard */
+    cdev_hid_init(NULPI, ums),      /* 21: /dev/ums0 USB HID mouse */
 };
 
 int nchrdev = sizeof(cdevsw) / sizeof(cdevsw[0]);

@@ -76,7 +76,7 @@ LIBC_SYSCALLS := \
 	setpriority setrlimit setsid setsockopt settimeofday setuid shutdown \
 	sigaction sigaltstack socket socketpair stat statfs swapon symlink \
 	sync umask undelete unlink unmount utimes vadvise wait4 write writev \
-	__syscall __sysctl
+	__sysctl
 
 LIBC_PSEUDOS := _exit _getlogin
 
@@ -343,6 +343,7 @@ $(eval $(call PROG_RULE,bin/sleep,bin/sleep/sleep.c))
 $(eval $(call PROG_RULE,bin/kill,bin/kill/kill.c))
 $(eval $(call PROG_RULE,bin/stty,bin/stty/stty.c bin/stty/cchar.c bin/stty/gfmt.c bin/stty/key.c bin/stty/modes.c bin/stty/print.c bin/stty/util.c))
 $(eval $(call PROG_RULE,usr/bin/uname,usr.bin/uname/uname.c))
+$(eval $(call PROG_RULE,usr/bin/fbtest,userland/fbtest.c))
 $(eval $(call PROG_RULE,sbin/reboot,sbin/reboot/reboot.c))
 $(eval $(call PROG_RULE,usr/libexec/getty,userland/getty_console.c))
 
@@ -362,6 +363,7 @@ USERLAND_BINS := \
 	$(ROOTFS)/bin/kill \
 	$(ROOTFS)/bin/stty \
 	$(ROOTFS)/usr/bin/uname \
+	$(ROOTFS)/usr/bin/fbtest \
 	$(ROOTFS)/sbin/reboot \
 	$(ROOTFS)/usr/libexec/getty
 

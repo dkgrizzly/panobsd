@@ -73,10 +73,123 @@
 #define PANO_UART_RX_EMPTY      (1u << 2)
 #define PANO_UART_RX_FULL       (1u << 3)
 
+#define PANO_GPIO_USB_RST_N     (1u << 4)
+#define PANO_GPIO_UHUB_RST_N    (1u << 5)
+#define PANO_GPIO_ETH_RST_N     (1u << 6)
+
 #define PANO_SPI_BASE           0xB0002000u
 #define PANO_ETH_BASE           0xB0005000u
 #define PANO_VID_BASE           0xB0006000u
 #define PANO_ULPI_BASE          0xB2000000u
+#define PANO_ULPI_BRIDGE_BASE   0xB2040000u
+
+/*
+ * Display Controller, 2D Blitter & 64x64 Hardware Cursor (KSEG1)
+ */
+#define PANO_FB_OFFSET          0x07000000u
+#define PANO_FB_PHYS_UNCACHED   0x67000000u
+#define PANO_FB_KSEG1           0xA7000000u
+#define PANO_FB_MAX_SIZE        (8u * 1024u * 1024u)
+
+#define PANO_VID_CTRL(h)        (*(volatile unsigned *)(PANO_VID_BASE + (((unsigned)(h) << 8) + 0x00u)))
+#define PANO_VID_STATUS(h)      (*(volatile unsigned *)(PANO_VID_BASE + (((unsigned)(h) << 8) + 0x04u)))
+#define PANO_VID_FB_BASE(h)     (*(volatile unsigned *)(PANO_VID_BASE + (((unsigned)(h) << 8) + 0x08u)))
+#define PANO_VID_FB_PITCH(h)    (*(volatile unsigned *)(PANO_VID_BASE + (((unsigned)(h) << 8) + 0x0Cu)))
+#define PANO_VID_DDC            (*(volatile unsigned *)(PANO_VID_BASE + 0x10u))
+#define PANO_VID_HTIM0(h)       (*(volatile unsigned *)(PANO_VID_BASE + (((unsigned)(h) << 8) + 0x14u)))
+#define PANO_VID_HTIM1(h)       (*(volatile unsigned *)(PANO_VID_BASE + (((unsigned)(h) << 8) + 0x18u)))
+#define PANO_VID_VTIM0(h)       (*(volatile unsigned *)(PANO_VID_BASE + (((unsigned)(h) << 8) + 0x1Cu)))
+#define PANO_VID_VTIM1(h)       (*(volatile unsigned *)(PANO_VID_BASE + (((unsigned)(h) << 8) + 0x20u)))
+#define PANO_VID_ORIGIN(h)      (*(volatile unsigned *)(PANO_VID_BASE + (((unsigned)(h) << 8) + 0x24u)))
+#define PANO_VID_CLK_PROG(h)    (*(volatile unsigned *)(PANO_VID_BASE + (((unsigned)(h) << 8) + 0x28u)))
+
+#define PANO_VID_CTRL_EN            (1u << 0)
+#define PANO_VID_CTRL_BLANK         (1u << 1)
+#define PANO_VID_CTRL_TEST_PAT      (1u << 2)
+#define PANO_VID_CTRL_VSYNC_IRQ_EN  (1u << 3)
+#define PANO_VID_CTRL_EXT_PIXCLK    (1u << 4)
+#define PANO_VID_CTRL_FMT_RGB888    (1u << 5)
+#define PANO_VID_CTRL_HSYNC_POS     (1u << 6)
+#define PANO_VID_CTRL_VSYNC_POS     (1u << 7)
+#define PANO_VID_CTRL_BLIT_IRQ_EN   (1u << 8)
+
+#define PANO_VID_STAT_VBLANK_IRQ    (1u << 0)
+#define PANO_VID_STAT_DMA_OVERRUN   (1u << 1)
+#define PANO_VID_STAT_IN_VBLANK     (1u << 2)
+#define PANO_VID_STAT_BLIT_BUSY     (1u << 3)
+#define PANO_VID_STAT_BLIT_DONE_IRQ (1u << 4)
+#define PANO_VID_STAT_CLK_LOCKED    (1u << 5)
+#define PANO_VID_STAT_CLK_PROG_BUSY (1u << 6)
+#define PANO_VID_STAT_DUAL_HEAD_CAP (1u << 16)
+
+#define PANO_VID_DDC_SCL_OE_N       (1u << 0)
+#define PANO_VID_DDC_SDA_OE_N       (1u << 1)
+#define PANO_VID_DDC_ENC_SCL_OE_N   (1u << 2)
+#define PANO_VID_DDC_ENC_SDA_OE_N   (1u << 3)
+#define PANO_VID_DDC_SCL_IN         (1u << 8)
+#define PANO_VID_DDC_SDA_IN         (1u << 9)
+#define PANO_VID_DDC_ENC_SCL_IN     (1u << 10)
+#define PANO_VID_DDC_ENC_SDA_IN     (1u << 11)
+
+#define PANO_BLIT_CTRL          (*(volatile unsigned *)(PANO_VID_BASE + 0x200u))
+#define PANO_BLIT_DST_BASE      (*(volatile unsigned *)(PANO_VID_BASE + 0x204u))
+#define PANO_BLIT_SRC_BASE      (*(volatile unsigned *)(PANO_VID_BASE + 0x208u))
+#define PANO_BLIT_PITCH         (*(volatile unsigned *)(PANO_VID_BASE + 0x20Cu))
+#define PANO_BLIT_SRC_XY        (*(volatile unsigned *)(PANO_VID_BASE + 0x210u))
+#define PANO_BLIT_DST_XY        (*(volatile unsigned *)(PANO_VID_BASE + 0x214u))
+#define PANO_BLIT_SIZE          (*(volatile unsigned *)(PANO_VID_BASE + 0x218u))
+#define PANO_BLIT_COLOR         (*(volatile unsigned *)(PANO_VID_BASE + 0x21Cu))
+
+#define PANO_BLIT_OP_FILL       1u
+#define PANO_BLIT_OP_COPY       2u
+#define PANO_BLIT_FMT_RGB888    (1u << 2)
+
+#define PANO_CUR_CTRL           (*(volatile unsigned *)(PANO_VID_BASE + 0x280u))
+#define PANO_CUR_POS            (*(volatile unsigned *)(PANO_VID_BASE + 0x284u))
+#define PANO_CUR_HOTSPOT        (*(volatile unsigned *)(PANO_VID_BASE + 0x288u))
+#define PANO_CUR_PAL(i)         (*(volatile unsigned *)(PANO_VID_BASE + 0x400u + (((unsigned)(i) & 0xFFu) << 2)))
+#define PANO_CUR_BITMAP(w)      (*(volatile unsigned *)(PANO_VID_BASE + 0x1000u + (((unsigned)(w) & 0x3FFu) << 2)))
+
+/*
+ * ULPI USB3300 Host Controller + USB2514 Hub I2C (KSEG1)
+ */
+#define PANO_ULPI_ID            (*(volatile unsigned *)(PANO_ULPI_BASE + 0x00u))
+#define PANO_ULPI_CTRL          (*(volatile unsigned *)(PANO_ULPI_BASE + 0x04u))
+#define PANO_ULPI_STAT          (*(volatile unsigned *)(PANO_ULPI_BASE + 0x08u))
+#define PANO_ULPI_PHY_REG       (*(volatile unsigned *)(PANO_ULPI_BASE + 0x0Cu))
+#define PANO_ULPI_XFER          (*(volatile unsigned *)(PANO_ULPI_BASE + 0x10u))
+#define PANO_ULPI_TX_BUF(i)     (*(volatile unsigned *)(PANO_ULPI_BASE + 0x40u + ((unsigned)(i) * 4u)))
+#define PANO_ULPI_RX_BUF(i)     (*(volatile unsigned *)(PANO_ULPI_BASE + 0x80u + ((unsigned)(i) * 4u)))
+#define PANO_UHUB_I2C_OUT       (*(volatile unsigned *)(PANO_ULPI_BRIDGE_BASE + 0x08u))
+
+#define PANO_UHUB_I2C_SCL_OE_N  (1u << 0)
+#define PANO_UHUB_I2C_SDA_OE_N  (1u << 1)
+
+#define PANO_ULPI_ID_MAGIC      0x554C5049u
+#define PANO_ULPI_CTRL_PHY_RST_N (1u << 0)
+#define PANO_ULPI_CTRL_SOF_EN   (1u << 2)
+#define PANO_ULPI_CTRL_LS_PRE   (1u << 3)
+
+#define PANO_ULPI_STAT_BUSY     (1u << 0)
+#define PANO_ULPI_STAT_LINE_SHIFT 1u
+#define PANO_ULPI_STAT_LINE_MASK  (0x3u << 1)
+#define PANO_ULPI_STAT_VBUS_VALID (1u << 3)
+#define PANO_ULPI_STAT_RX_OK    (1u << 4)
+#define PANO_ULPI_STAT_RX_TMO   (1u << 5)
+#define PANO_ULPI_STAT_RX_CRC_ERR (1u << 6)
+#define PANO_ULPI_STAT_RX_PID_SHIFT 8u
+#define PANO_ULPI_STAT_RX_LEN_SHIFT 12u
+
+#define PANO_ULPI_PHY_RD        (1u << 14)
+#define PANO_ULPI_PHY_ADDR_SHIFT 8u
+
+#define PANO_ULPI_XFER_LEN_MASK 0x7Fu
+#define PANO_ULPI_XFER_EP_SHIFT 7u
+#define PANO_ULPI_XFER_ADDR_SHIFT 11u
+#define PANO_ULPI_XFER_PID_SHIFT 18u
+#define PANO_ULPI_XFER_DATA1    (1u << 22)
+#define PANO_ULPI_XFER_HAS_DATA (1u << 23)
+#define PANO_ULPI_XFER_SEND_ACK (1u << 24)
 
 #define PANO_IRQ_GPIO_BTN       (1u << 0)
 #define PANO_IRQ_VGA            (1u << 2)

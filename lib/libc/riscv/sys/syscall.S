@@ -18,4 +18,20 @@
 
 #include "SYS.h"
 
-RSYSCALL(syscall)
+/*
+ * Preserve the 8th C argument register (a7) across ecall in t1 so
+ * indirect syscalls such as mmap() keep all 8 register arguments intact.
+ */
+ENTRY(syscall)
+	mv	t1, a7
+	li	a7, SYS_syscall
+	ecall
+	bnez	t0, _cerror
+	ret
+
+ENTRY(__syscall)
+	mv	t1, a7
+	li	a7, SYS___syscall
+	ecall
+	bnez	t0, _cerror
+	ret

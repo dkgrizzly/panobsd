@@ -131,6 +131,8 @@ MD_SRCS := \
 	sys/riscv/riscv/vm_machdep.c \
 	sys/riscv/dev/uart_pano.c \
 	sys/riscv/dev/md_pano.c \
+	sys/riscv/dev/fb_pano.c \
+	sys/riscv/dev/usb_ulpi_pano.c \
 	sys/riscv/conf/ioconf.c \
 	sys/riscv/conf/swapvmunix.c
 
