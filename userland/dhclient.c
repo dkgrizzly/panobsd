@@ -155,18 +155,23 @@ if_set_zero_up(int fd, const char *ifname)
 }
 
 static void
-if_del_zero(int fd, const char *ifname)
+if_flush_ipv4(int fd, const char *ifname)
 {
 	struct ifreq ifr;
 	struct sockaddr_in *sin;
+	int i;
 
-	memset(&ifr, 0, sizeof(ifr));
-	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
-	sin = (struct sockaddr_in *)&ifr.ifr_addr;
-	sin->sin_len = sizeof(*sin);
-	sin->sin_family = AF_INET;
-	sin->sin_addr.s_addr = htonl(INADDR_ANY);
-	(void)ioctl(fd, SIOCDIFADDR, &ifr);
+	for (i = 0; i < 16; i++) {
+		memset(&ifr, 0, sizeof(ifr));
+		strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+		sin = (struct sockaddr_in *)&ifr.ifr_addr;
+		sin->sin_len = sizeof(*sin);
+		sin->sin_family = AF_INET;
+		if (ioctl(fd, SIOCGIFADDR, &ifr) < 0)
+			break;
+		if (ioctl(fd, SIOCDIFADDR, &ifr) < 0)
+			break;
+	}
 }
 
 static int
@@ -255,6 +260,11 @@ add_default_route(u_int32_t gw_ip)
 	struct {
 		struct rt_msghdr rtm;
 		struct sockaddr_in dst;
+		struct sockaddr_in mask;
+	} delmsg;
+	struct {
+		struct rt_msghdr rtm;
+		struct sockaddr_in dst;
 		struct sockaddr_in gw;
 		struct sockaddr_in mask;
 	} msg;
@@ -267,6 +277,19 @@ add_default_route(u_int32_t gw_ip)
 	if (rfd < 0)
 		return -1;
 
+	memset(&delmsg, 0, sizeof(delmsg));
+	delmsg.rtm.rtm_msglen = sizeof(delmsg);
+	delmsg.rtm.rtm_version = RTM_VERSION;
+	delmsg.rtm.rtm_type = RTM_DELETE;
+	delmsg.rtm.rtm_addrs = RTA_DST | RTA_NETMASK;
+	delmsg.rtm.rtm_pid = getpid();
+	delmsg.rtm.rtm_seq = 1;
+	delmsg.dst.sin_len = sizeof(delmsg.dst);
+	delmsg.dst.sin_family = AF_INET;
+	delmsg.mask.sin_len = sizeof(delmsg.mask);
+	delmsg.mask.sin_family = AF_INET;
+	(void)write(rfd, &delmsg, sizeof(delmsg));
+
 	memset(&msg, 0, sizeof(msg));
 	msg.rtm.rtm_msglen = sizeof(msg);
 	msg.rtm.rtm_version = RTM_VERSION;
@@ -274,7 +297,7 @@ add_default_route(u_int32_t gw_ip)
 	msg.rtm.rtm_flags = RTF_UP | RTF_GATEWAY | RTF_STATIC;
 	msg.rtm.rtm_addrs = RTA_DST | RTA_GATEWAY | RTA_NETMASK;
 	msg.rtm.rtm_pid = getpid();
-	msg.rtm.rtm_seq = 1;
+	msg.rtm.rtm_seq = 2;
 
 	msg.dst.sin_len = sizeof(msg.dst);
 	msg.dst.sin_family = AF_INET;
@@ -462,6 +485,7 @@ main(int argc, char **argv)
 		close(ctl_fd);
 		return 1;
 	}
+	if_flush_ipv4(ctl_fd, ifname);
 	if (if_set_zero_up(ctl_fd, ifname) < 0) {
 		perror("dhclient: SIOCAIFADDR/SIOCSIFFLAGS 0.0.0.0");
 		close(ctl_fd);
@@ -474,7 +498,7 @@ main(int argc, char **argv)
 	if (s < 0) {
 		perror("dhclient: udp socket");
 		(void)route_bcast_host(0);
-		if_del_zero(ctl_fd, ifname);
+		if_flush_ipv4(ctl_fd, ifname);
 		close(ctl_fd);
 		return 1;
 	}
@@ -490,7 +514,7 @@ main(int argc, char **argv)
 		perror("dhclient: bind :68");
 		close(s);
 		(void)route_bcast_host(0);
-		if_del_zero(ctl_fd, ifname);
+		if_flush_ipv4(ctl_fd, ifname);
 		close(ctl_fd);
 		return 1;
 	}
@@ -542,7 +566,7 @@ main(int argc, char **argv)
 
 	close(s);
 	(void)route_bcast_host(0);
-	if_del_zero(ctl_fd, ifname);
+	if_flush_ipv4(ctl_fd, ifname);
 	if (!got_ack || yiaddr == 0) {
 		fprintf(stderr, "dhclient: %s: no DHCPACK received\n", ifname);
 		close(ctl_fd);

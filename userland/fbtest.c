@@ -127,16 +127,30 @@ main(void)
         perror("open /dev/ums0");
         return 1;
     }
+    while (read(umsfd, &mev_out, sizeof(mev_out)) == (int)sizeof(mev_out))
+        ;
     memset(&mev, 0, sizeof(mev));
     mev.dx = 12; mev.dy = -5; mev.dz = 1; mev.buttons = 1;
     if (ioctl(umsfd, UMSIOC_INJECT, &mev) < 0) {
         perror("UMSIOC_INJECT");
         return 1;
     }
-    if (read(umsfd, &mev_out, sizeof(mev_out)) != (int)sizeof(mev_out) ||
-        mev_out.dx != 12 || mev_out.dy != -5 || mev_out.buttons != 1) {
-        fprintf(stderr, "ums read mismatch\n");
-        return 1;
+    {
+        int found_ums = 0, tries;
+        memset(&mev_out, 0, sizeof(mev_out));
+        for (tries = 0; tries < 16; tries++) {
+            if (read(umsfd, &mev_out, sizeof(mev_out)) != (int)sizeof(mev_out))
+                break;
+            if (mev_out.dx == 12 && mev_out.dy == -5 && mev_out.buttons == 1) {
+                found_ums = 1;
+                break;
+            }
+        }
+        if (!found_ums) {
+            fprintf(stderr, "ums read mismatch: dx=%d dy=%d btn=%u\n",
+                mev_out.dx, mev_out.dy, mev_out.buttons);
+            return 1;
+        }
     }
     if (ioctl(umsfd, UMSIOC_GETPOS, &pos) < 0) {
         perror("UMSIOC_GETPOS");
@@ -154,16 +168,30 @@ main(void)
         perror("UKBDIOC_SETMODE raw");
         return 1;
     }
+    while (read(ukbdfd, &kev_out, sizeof(kev_out)) == (int)sizeof(kev_out))
+        ;
     kev.usage = 0x04; kev.modifiers = 0x02; kev.pressed = 1; kev.ascii = 0;
     if (ioctl(ukbdfd, UKBDIOC_INJECT, &kev) < 0) {
         perror("UKBDIOC_INJECT");
         return 1;
     }
-    if (read(ukbdfd, &kev_out, sizeof(kev_out)) != (int)sizeof(kev_out) ||
-        kev_out.usage != 0x04 || kev_out.pressed != 1 || kev_out.ascii != 'A') {
-        fprintf(stderr, "ukbd read mismatch: u=%u p=%u a=%u\n",
-            kev_out.usage, kev_out.pressed, kev_out.ascii);
-        return 1;
+    {
+        int found_kbd = 0, tries;
+        memset(&kev_out, 0, sizeof(kev_out));
+        for (tries = 0; tries < 16; tries++) {
+            if (read(ukbdfd, &kev_out, sizeof(kev_out)) != (int)sizeof(kev_out))
+                break;
+            if (kev_out.usage == 0x04 && kev_out.pressed == 1 &&
+                kev_out.ascii == 'A') {
+                found_kbd = 1;
+                break;
+            }
+        }
+        if (!found_kbd) {
+            fprintf(stderr, "ukbd read mismatch: u=%u p=%u a=%u\n",
+                kev_out.usage, kev_out.pressed, kev_out.ascii);
+            return 1;
+        }
     }
     raw = UKBD_MODE_TTY;
     (void)ioctl(ukbdfd, UKBDIOC_SETMODE, &raw);

@@ -19,6 +19,7 @@
 #include <sys/conf.h>
 #include <sys/ioctl.h>
 #include <sys/file.h>
+#include <sys/vnode.h>
 #include <sys/proc.h>
 #include <sys/uio.h>
 #include <sys/select.h>
@@ -1172,7 +1173,7 @@ ukbdread(dev_t dev, struct uio *uio, int flag)
 
     s = spltty();
     while (ukbd_head == ukbd_tail) {
-        if (flag & FNONBLOCK) {
+        if (flag & (IO_NDELAY | FNONBLOCK)) {
             splx(s);
             return EWOULDBLOCK;
         }
@@ -1278,7 +1279,7 @@ umsread(dev_t dev, struct uio *uio, int flag)
 
     s = spltty();
     while (ums_head == ums_tail) {
-        if (flag & FNONBLOCK) {
+        if (flag & (IO_NDELAY | FNONBLOCK)) {
             splx(s);
             return EWOULDBLOCK;
         }

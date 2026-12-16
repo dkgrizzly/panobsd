@@ -116,6 +116,12 @@ int main(int argc, char **argv)
             failed = true;
             break;
         }
+        size_t mm_pos = uart_log.find("mismatch");
+        if (mm_pos != std::string::npos &&
+            uart_log.find('\n', mm_pos) != std::string::npos) {
+            failed = true;
+            break;
+        }
 
         if (sending)
             continue;

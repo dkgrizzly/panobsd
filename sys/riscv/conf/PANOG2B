@@ -17,9 +17,9 @@ options         "NMBCLUSTERS=64"
 options         "NBUF=64"
 options         "BUFPAGES=64"
 options         "HZ=100"
-options         "TIMEZONE=0"
-options         "DST=0"
-options         "MAXUSERS=4"
+options         "TIMEZONE=-4"
+options         "DST=1"
+options         "MAXUSERS=128"
 
 config          vmunix root on md0a swap on none
 
