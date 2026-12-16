@@ -1,0 +1,12 @@
+vt100|vt100-am|dec vt100:\
+	:do=^J:co#80:li#24:cl=\E[H\E[2J:sf=\ED:sr=\EM:\
+	:ce=\E[K:cd=\E[J:cm=\E[%i%d;%dH:nd=\E[C:up=\E[A:\
+	:le=^H:bs:am:pt:xn:kb=^?:kD=\E[3~:\
+	:ku=\E[A:kd=\E[B:kr=\E[C:kl=\E[D:\
+	:kh=\E[H:@7=\E[F:so=\E[7m:se=\E[27m:\
+	:us=\E[4m:ue=\E[24m:md=\E[1m:me=\E[m:
+ansi|generic ansi standard terminal:\
+	:am:bs:co#80:li#24:cl=\E[H\E[2J:ce=\E[K:cd=\E[J:\
+	:cm=\E[%i%d;%dH:kb=^?:kD=\E[3~:\
+	:ku=\E[A:kd=\E[B:kr=\E[C:kl=\E[D:\
+	:so=\E[7m:se=\E[27m:md=\E[1m:me=\E[m:

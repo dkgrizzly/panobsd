@@ -33,9 +33,9 @@
 #include "fb.h"
 
 #define FB_MAX_COLS     240u
-#define FB_MAX_ROWS     67u
+#define FB_MAX_ROWS     54u
 #define FB_GLYPH_W      8u
-#define FB_GLYPH_H      16u
+#define FB_GLYPH_H      20u
 #define FB_DEFAULT_ATTR 0x07u /* Light grey on black */
 
 struct fb_mode_desc {
@@ -371,13 +371,13 @@ enc_tx_byte(u_int8_t b)
 }
 
 static int
-ch7301_write_reg(u_int8_t reg, u_int8_t val)
+ch7301_write_reg(u_int8_t addr7, u_int8_t reg, u_int8_t val)
 {
     int ok;
 
     enc_set(1, 0); fb_delay_us(6u);
     enc_set(0, 0); fb_delay_us(6u);
-    ok = enc_tx_byte(0xECu) && enc_tx_byte(reg) && enc_tx_byte(val);
+    ok = enc_tx_byte((u_int8_t)(addr7 << 1)) && enc_tx_byte(reg) && enc_tx_byte(val);
     enc_set(0, 0); fb_delay_us(5u);
     enc_set(1, 0); fb_delay_us(5u);
     enc_set(1, 1); fb_delay_us(10u);
@@ -385,22 +385,23 @@ ch7301_write_reg(u_int8_t reg, u_int8_t val)
 }
 
 static void
-ch7301_init(u_int32_t pixclk_khz)
+ch7301_init(int head, u_int32_t pixclk_khz)
 {
+    u_int8_t addr7 = (head == 1) ? 0x75u : 0x76u;
     int hi = (pixclk_khz > 65000u);
 
     enc_set(1, 1);
     fb_delay_us(50u);
-    if (!ch7301_write_reg(0x1Cu, 0x00u))
+    if (!ch7301_write_reg(addr7, 0x1Cu, 0x00u))
         return;
-    (void)ch7301_write_reg(0x1Du, 0x48u);
-    (void)ch7301_write_reg(0x1Fu, 0x80u);
-    (void)ch7301_write_reg(0x21u, 0x09u);
-    (void)ch7301_write_reg(0x33u, hi ? 0x06u : 0x08u);
-    (void)ch7301_write_reg(0x34u, hi ? 0x26u : 0x16u);
-    (void)ch7301_write_reg(0x36u, hi ? 0xA0u : 0x60u);
-    (void)ch7301_write_reg(0x48u, 0x18u);
-    (void)ch7301_write_reg(0x49u, 0xC0u);
+    (void)ch7301_write_reg(addr7, 0x1Du, 0x48u);
+    (void)ch7301_write_reg(addr7, 0x1Fu, 0x80u);
+    (void)ch7301_write_reg(addr7, 0x21u, 0x09u);
+    (void)ch7301_write_reg(addr7, 0x33u, hi ? 0x06u : 0x08u);
+    (void)ch7301_write_reg(addr7, 0x34u, hi ? 0x26u : 0x16u);
+    (void)ch7301_write_reg(addr7, 0x36u, hi ? 0xA0u : 0x60u);
+    (void)ch7301_write_reg(addr7, 0x48u, 0x18u);
+    (void)ch7301_write_reg(addr7, 0x49u, 0xC0u);
 }
 
 static void
@@ -502,12 +503,22 @@ fb_render_cell(u_int16_t row, u_int16_t col, int cursor_inv)
 
     fb_blit_wait();
     if (fb_bpp == 32) {
+        for (y = 0; y < 2; y++) {
+            volatile u_int32_t *lt = (volatile u_int32_t *)(PANO_FB_KSEG1 +
+                (py0 + (u_int32_t)y) * fb_pitch) + px0;
+            volatile u_int32_t *lb = (volatile u_int32_t *)(PANO_FB_KSEG1 +
+                (py0 + 18u + (u_int32_t)y) * fb_pitch) + px0;
+            for (x = 0; x < 8; x++) {
+                lt[x] = bg;
+                lb[x] = bg;
+            }
+        }
         for (y = 0; y < 8; y++) {
             u_int8_t bits = g[y];
             volatile u_int32_t *l0 = (volatile u_int32_t *)(PANO_FB_KSEG1 +
-                (py0 + (u_int32_t)y * 2u) * fb_pitch) + px0;
+                (py0 + 2u + (u_int32_t)y * 2u) * fb_pitch) + px0;
             volatile u_int32_t *l1 = (volatile u_int32_t *)(PANO_FB_KSEG1 +
-                (py0 + (u_int32_t)y * 2u + 1u) * fb_pitch) + px0;
+                (py0 + 3u + (u_int32_t)y * 2u) * fb_pitch) + px0;
             for (x = 0; x < 8; x++) {
                 u_int32_t px = (bits & (0x80u >> x)) ? fg : bg;
                 l0[x] = px;
@@ -515,12 +526,22 @@ fb_render_cell(u_int16_t row, u_int16_t col, int cursor_inv)
             }
         }
     } else {
+        for (y = 0; y < 2; y++) {
+            volatile u_int16_t *lt = (volatile u_int16_t *)(PANO_FB_KSEG1 +
+                (py0 + (u_int32_t)y) * fb_pitch) + px0;
+            volatile u_int16_t *lb = (volatile u_int16_t *)(PANO_FB_KSEG1 +
+                (py0 + 18u + (u_int32_t)y) * fb_pitch) + px0;
+            for (x = 0; x < 8; x++) {
+                lt[x] = (u_int16_t)bg;
+                lb[x] = (u_int16_t)bg;
+            }
+        }
         for (y = 0; y < 8; y++) {
             u_int8_t bits = g[y];
             volatile u_int16_t *l0 = (volatile u_int16_t *)(PANO_FB_KSEG1 +
-                (py0 + (u_int32_t)y * 2u) * fb_pitch) + px0;
+                (py0 + 2u + (u_int32_t)y * 2u) * fb_pitch) + px0;
             volatile u_int16_t *l1 = (volatile u_int16_t *)(PANO_FB_KSEG1 +
-                (py0 + (u_int32_t)y * 2u + 1u) * fb_pitch) + px0;
+                (py0 + 3u + (u_int32_t)y * 2u) * fb_pitch) + px0;
             for (x = 0; x < 8; x++) {
                 u_int16_t px = (u_int16_t)((bits & (0x80u >> x)) ? fg : bg);
                 l0[x] = px;
@@ -785,10 +806,35 @@ fbcon_putc(int c)
     vt_draw_cursor(1);
 }
 
+static void
+fb_program_head(int head, const struct fb_mode_desc *m, u_int8_t bpp, u_int32_t ctrl)
+{
+    u_int32_t w;
+
+    PANO_VID_CTRL(head) = 0u;
+    PANO_VID_CLK_PROG(head) = (((u_int32_t)m->dcm_m & 0xFFu) << 8) |
+                              ((u_int32_t)m->dcm_d & 0xFFu);
+    for (w = 0; w < 20000u && (PANO_VID_STATUS(head) & PANO_VID_STAT_CLK_PROG_BUSY); w++)
+        ;
+    ch7301_init(head, m->pixclk_khz);
+
+    PANO_VID_FB_BASE(head)  = PANO_FB_OFFSET;
+    PANO_VID_FB_PITCH(head) = fb_pitch;
+    PANO_VID_HTIM0(head)    = (((u_int32_t)m->h_total & 0xFFFu) << 16) | (m->width & 0xFFFu);
+    PANO_VID_HTIM1(head)    = (((u_int32_t)m->h_sync_end & 0xFFFu) << 16) | (m->h_sync_start & 0xFFFu);
+    PANO_VID_VTIM0(head)    = (((u_int32_t)m->v_total & 0xFFFu) << 16) | (m->height & 0xFFFu);
+    PANO_VID_VTIM1(head)    = (((u_int32_t)m->v_sync_end & 0xFFFu) << 16) | (m->v_sync_start & 0xFFFu);
+    PANO_VID_ORIGIN(head)   = 0u;
+    PANO_VID_STATUS(head)   = PANO_VID_STAT_VBLANK_IRQ | PANO_VID_STAT_DMA_OVERRUN |
+                              PANO_VID_STAT_BLIT_DONE_IRQ;
+    PANO_VID_CTRL(head)     = ctrl;
+    (void)bpp;
+}
+
 static int
 fb_apply_mode_internal(const struct fb_mode_desc *m, u_int8_t bpp)
 {
-    u_int32_t pitch, sz, ctrl, w;
+    u_int32_t pitch, sz, ctrl;
     u_int16_t new_cols, new_rows;
 
     if (!m || (bpp != 16 && bpp != 32))
@@ -805,34 +851,19 @@ fb_apply_mode_internal(const struct fb_mode_desc *m, u_int8_t bpp)
     PANO_CUR_CTRL = 0u;
     fb_cur_enabled = 0;
 
-    PANO_VID_CTRL(0) = 0u;
-    PANO_VID_CLK_PROG(0) = (((u_int32_t)m->dcm_m & 0xFFu) << 8) |
-                           ((u_int32_t)m->dcm_d & 0xFFu);
-    for (w = 0; w < 20000u && (PANO_VID_STATUS(0) & PANO_VID_STAT_CLK_PROG_BUSY); w++)
-        ;
-    ch7301_init(m->pixclk_khz);
-
     fb_width  = m->width;
     fb_height = m->height;
     fb_pitch  = (u_int16_t)pitch;
     fb_bpp    = bpp;
     fb_size   = sz;
 
-    PANO_VID_FB_BASE(0)  = PANO_FB_OFFSET;
-    PANO_VID_FB_PITCH(0) = fb_pitch;
-    PANO_VID_HTIM0(0)    = (((u_int32_t)m->h_total & 0xFFFu) << 16) | (m->width & 0xFFFu);
-    PANO_VID_HTIM1(0)    = (((u_int32_t)m->h_sync_end & 0xFFFu) << 16) | (m->h_sync_start & 0xFFFu);
-    PANO_VID_VTIM0(0)    = (((u_int32_t)m->v_total & 0xFFFu) << 16) | (m->height & 0xFFFu);
-    PANO_VID_VTIM1(0)    = (((u_int32_t)m->v_sync_end & 0xFFFu) << 16) | (m->v_sync_start & 0xFFFu);
-    PANO_VID_ORIGIN(0)   = 0u;
-    PANO_VID_STATUS(0)   = PANO_VID_STAT_VBLANK_IRQ | PANO_VID_STAT_DMA_OVERRUN |
-                           PANO_VID_STAT_BLIT_DONE_IRQ;
-
     ctrl = PANO_VID_CTRL_EN | PANO_VID_CTRL_EXT_PIXCLK |
            (bpp == 32 ? PANO_VID_CTRL_FMT_RGB888 : 0u) |
            (m->hsync_pos ? PANO_VID_CTRL_HSYNC_POS : 0u) |
            (m->vsync_pos ? PANO_VID_CTRL_VSYNC_POS : 0u);
-    PANO_VID_CTRL(0) = ctrl;
+    fb_program_head(0, m, bpp, ctrl);
+    if (PANO_VID_STATUS(0) & PANO_VID_STAT_DUAL_HEAD_CAP)
+        fb_program_head(1, m, bpp, ctrl);
 
     new_cols = fb_width / FB_GLYPH_W;
     new_rows = fb_height / FB_GLYPH_H;
@@ -910,18 +941,7 @@ fb_pano_attach(int unit)
         fb_edid_valid = 1;
     }
 
-    if (fb_edid_valid) {
-        u_int32_t best_pix = 0;
-        for (i = 0; i < NUM_FB_MODES; i++) {
-            const struct fb_mode_desc *m = &fb_modes[i];
-            u_int32_t pix = (u_int32_t)m->width * m->height;
-            if (fb_edid_supports(fb_edid_raw, m->width, m->height) && pix >= best_pix) {
-                best_pix = pix;
-                best = m;
-            }
-        }
-    }
-
+    /* Default text console is 640x480@60 (80x24 with 8x20 cells); keep EDID for X11 XRandR. */
     vt_attr = FB_DEFAULT_ATTR;
     for (i = 0; i < FB_MAX_ROWS; i++) {
         u_int16_t c;
@@ -1091,6 +1111,15 @@ fbioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p)
     case KDGETMODE:
         *(int *)data = fb_kd_mode;
         return 0;
+    case FBIOGET_EDID: {
+        struct pano_fb_edid *ed = (struct pano_fb_edid *)data;
+        ed->valid = (u_int32_t)fb_edid_valid;
+        if (fb_edid_valid)
+            bcopy(fb_edid_raw, ed->raw, 128);
+        else
+            bzero(ed->raw, 128);
+        return 0;
+    }
     default:
         return ENOTTY;
     }

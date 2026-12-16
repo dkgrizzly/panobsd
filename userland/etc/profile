@@ -1,5 +1,6 @@
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 HOME=/
 TERM=vt100
+TERMCAP=/etc/termcap
 PS1='# '
-export PATH HOME TERM PS1
+export PATH HOME TERM TERMCAP PS1

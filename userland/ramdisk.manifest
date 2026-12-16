@@ -66,6 +66,8 @@ file /etc/group
 mode 0644
 file /etc/profile
 mode 0644
+file /etc/termcap
+mode 0644
 
 cdev /dev/console
 mode 0600

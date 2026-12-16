@@ -52,6 +52,7 @@ main(int argc, char **argv)
     (void)setenv("PATH", "/sbin:/bin:/usr/sbin:/usr/bin", 1);
     (void)setenv("HOME", "/", 1);
     (void)setenv("TERM", "vt100", 1);
+    (void)setenv("TERMCAP", "/etc/termcap", 1);
     (void)setenv("PS1", "# ", 1);
 
     execl("/bin/sh", "-sh", (char *)0);

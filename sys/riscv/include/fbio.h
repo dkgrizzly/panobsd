@@ -77,6 +77,11 @@ struct pano_fb_cursor_img {
     const u_int8_t *bitmap; /* User pointer to 4096-byte (64x64) 4-bit palette index bitmap */
 };
 
+struct pano_fb_edid {
+    u_int32_t valid;
+    u_int8_t  raw[128];
+};
+
 #define FBIOGET_INFO        _IOR('F', 1, struct pano_fb_info)
 #define FBIOSET_MODE        _IOWR('F', 2, struct pano_fb_mode)
 #define FBIO_BLIT_FILL      _IOW('F', 3, struct pano_fb_fill)
@@ -84,6 +89,7 @@ struct pano_fb_cursor_img {
 #define FBIO_CURSOR_SET     _IOW('F', 5, struct pano_fb_cursor_img)
 #define FBIO_CURSOR_MOVE    _IOW('F', 6, struct pano_fb_cursor_pos)
 #define FBIO_CURSOR_ENABLE  _IOW('F', 7, int)
+#define FBIOGET_EDID        _IOR('F', 8, struct pano_fb_edid)
 
 #define KDSETMODE           _IOW('K', 10, int)
 #define KDGETMODE           _IOR('K', 11, int)

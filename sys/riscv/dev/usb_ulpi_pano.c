@@ -346,8 +346,8 @@ hid_usage_to_ascii(u_int8_t usage, u_int8_t mods)
     static const char upper_alpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     static const char norm_digits[] = "1234567890";
     static const char shift_digits[] = "!@#$%^&*()";
-    static const char norm_punct[] = "\r\x1b\b\t -=[]\\`;'`,./";
-    static const char shift_punct[] = "\r\x1b\b\t _+{}|~:\"~<>?";
+    static const char norm_punct[] = "\r\x1b\x7f\t -=[]\\`;'`,./";
+    static const char shift_punct[] = "\r\x1b\x7f\t _+{}|~:\"~<>?";
     int shift = ((mods & 0x22u) != 0);
     int ctrl  = ((mods & 0x11u) != 0);
 
@@ -656,14 +656,16 @@ decode_hid_packet(struct ulpi_hid_ep *hep, const u_int8_t *buf, u_int32_t len)
             }
             for (i = 0; i < 6u; i++) {
                 u_int8_t oldk = hep->last_keys[i];
-                int still = 0;
-                u_int32_t j;
-                if (oldk < 4u) continue;
-                for (j = 2u; j < 8u && j < len; j++)
-                    if (buf[j] == oldk) still = 1;
-                if (!still)
-                    ukbd_dispatch_key(oldk, mods, 0);
-                hep->last_keys[i] = (i + 2u < len) ? buf[i + 2u] : 0u;
+                u_int8_t nextk = (i + 2u < len) ? buf[i + 2u] : 0u;
+                if (oldk >= 4u) {
+                    int still = 0;
+                    u_int32_t j;
+                    for (j = 2u; j < 8u && j < len; j++)
+                        if (buf[j] == oldk) still = 1;
+                    if (!still)
+                        ukbd_dispatch_key(oldk, mods, 0);
+                }
+                hep->last_keys[i] = nextk;
             }
             hep->last_mods = mods;
         } else if (hep->proto == 2u && len >= 3u) {
@@ -697,11 +699,12 @@ decode_hid_packet(struct ulpi_hid_ep *hep, const u_int8_t *buf, u_int32_t len)
         }
         for (i = 0; i < 6u; i++) {
             u_int8_t oldk = hep->last_keys[i], j;
-            int still = 0;
-            if (oldk < 4u) continue;
-            for (j = 0; j < 6u; j++)
-                if (cur_keys[j] == oldk) still = 1;
-            if (!still) ukbd_dispatch_key(oldk, mods, 0);
+            if (oldk >= 4u) {
+                int still = 0;
+                for (j = 0; j < 6u; j++)
+                    if (cur_keys[j] == oldk) still = 1;
+                if (!still) ukbd_dispatch_key(oldk, mods, 0);
+            }
             hep->last_keys[i] = cur_keys[i];
         }
         if (rep->nkro_present) {
