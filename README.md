@@ -9,10 +9,10 @@
 | **M0** | Repo Bootstrap, G2B Gateware Import, Build Rules & Architecture Specs | Complete (Sim Verified) |
 | **M1** | Hazard3 `U_MODE`, `RV32IMAC_Zba_Zbb_Zbs` & 32-Entry Software-Managed TLB RTL | Complete (Sim & Timing Verified) |
 | **M2** | Two-Stage Boot (`boot_rom` + `panoboot` with SPIFS & TFTP Boot) | Complete (Sim & Hardware Verified) |
-| **M3** | LiteBSD `sys/riscv/` Kernel Bring-Up, UART Console & Memory Disk (`md0`) | Planned |
-| **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & USB HID (`ukbd0`/`ums0`) | Planned |
-| **M5** | Gigabit Ethernet (`if_pano`), BSD TCP/IPv4, NFS Root & `telnetd` | Planned |
-| **M6** | USB Mass Storage (`sd0`) & Persistent 4.4BSD FFS Root Filesystem | Planned |
+| **M3** | LiteBSD `sys/riscv/` Kernel Bring-Up, UART Console & Memory Disk (`md0`) | Complete (Sim & Hardware Verified) |
+| **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & USB HID (`ukbd0`/`ums0`) | Complete (Sim & Hardware Verified) |
+| **M5** | Gigabit Ethernet (`if_pano`), BSD TCP/IPv4, NFS Client & Network Tools | Complete (Sim & Hardware Verified) |
+| **M6** | USB Mass Storage (`sd0`) & Persistent 4.4BSD FFS Root Filesystem | Complete (Sim & Hardware Verified) |
 | **M7** | Audio (`/dev/dsp`), Hardware Crypto Offload & Dual-Head CH7301C | Planned |
 | **M8** | X11 (`KDrive`/`Xfbdev` over `/dev/fb0` + `ukbd0`/`ums0`) | Planned |
 
@@ -23,9 +23,9 @@ See [docs/milestones.md](docs/milestones.md) for milestone details.
 ## Features
 
 - **CPU & MMU**: Hazard3 runs `RV32IMAC` with bitmanip (`Zba`/`Zbb`/`Zbs`), M-mode kernel, U-mode processes, and a 32-entry MIPS-style software-managed TLB.
-- **Two-Stage Boot & Storage**: The 16 KB Boot ROM calibrates 128 MB DDR2 and loads `panoboot`. SPI flash holds boot settings, the kernel ELF, and an initial ramdisk, while NFS and USB drives provide full root filesystems.
+- **Two-Stage Boot & Storage**: The 16 KB Boot ROM calibrates 128 MB DDR2 and loads `panoboot`. SPI flash holds boot settings, the kernel ELF, and an initial `md0` ramdisk, while USB mass storage (`sd0`) and NFS provide full 4.4BSD FFS and network filesystems.
 - **Consoles**: Interactive access uses the debug UART, a disconnectable blitter-accelerated DVI/VGA VT100 framebuffer console with USB HID keyboard and mouse, and `telnetd` over Ethernet.
-- **Networking & Graphics Goal**: Gigabit Ethernet runs the 4.4BSD TCP/IPv4 stack and NFS client. A memory-mappable `/dev/fb0` device with 2D blitter and hardware cursor ioctls prepares the system for X11.
+- **Networking & Graphics**: Gigabit Ethernet runs the 4.4BSD TCP/IPv4 stack, `dhclient`, and the NFS client. A memory-mappable `/dev/fb0` device with 2D blitter and hardware cursor ioctls prepares the system for X11.
 
 ---
 
@@ -35,10 +35,13 @@ See [docs/milestones.md](docs/milestones.md) for milestone details.
 # 1. Verify toolchain, licenses, privacy hygiene & compiler
 make -f Makefile.pano check-tools check-licenses check-privacy rv32-check
 
-# 2. Run M0–M2 RTL, MMU, Bootloader & tool tests
-make -f Makefile.pano boot-rom panoboot test-panoboot-host test-m1-mmu test-m1-verilator test-m2-verilator test-smoke-g2 test-caches test-periph test-ddr2 test-panoflash
+# 2. Build kernel, userland, ramdisk & bootable USB FFS image
+make -f Makefile.pano boot-rom panoboot kernel userland ramdisk usb-root
 
-# 3. Build G2 Rev B gateware (Yosys + Xilinx ISE 14.7)
+# 3. Run M0–M6 RTL, MMU, Bootloader, BSD Kernel & tool tests
+make -f Makefile.pano test-panoboot-host test-m1-mmu test-m1-verilator test-m2-verilator test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator test-smoke-g2 test-caches test-periph test-ddr2 test-panoflash
+
+# 4. Build G2 Rev B gateware (Yosys + Xilinx ISE 14.7)
 make -f Makefile.pano gateware-g2
 ```
 
