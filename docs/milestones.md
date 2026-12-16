@@ -1,0 +1,59 @@
+# PanoBSD Development Milestones (M0–M8)
+
+PanoBSD targets the **Panologic G2 Rev B** (`XC6SLX150-2FGG484`, `50 MHz` SoC, `128 MB` DDR2) first, keeping all hardware build, license, and privacy gates active from **M0** onward.
+
+Commit messages for each milestone follow **ASD-STE100** style (clear, active-voice sentences).
+
+---
+
+## Summary Roadmap
+
+| Milestone | Scope | Primary Specs | Status |
+| :--- | :--- | :--- | :--- |
+| **M0** | Repo Bootstrap, G2B Gateware Import, Build Rules & Architecture Specs | `SPEC-000`..`SPEC-004` | Complete |
+| **M1** | Hazard3 `U_MODE=1`, `RV32IMAC_Zba_Zbb_Zbs` & 32-Entry MIPS-Style Software-Managed TLB RTL | `SPEC-001`, `SPEC-002` | Planned |
+| **M2** | Two-Stage Bootloader (`boot_rom` + `panoboot` with SPIFS Config/Kernel/Ramdisk & TFTP) | `SPEC-003` | Planned |
+| **M3** | LiteBSD `sys/riscv/` Kernel Bring-Up, `uart0` Console & Memory Disk (`md0` -> `/bin/sh`) | `SPEC-000`..`SPEC-003` | Planned |
+| **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & ULPI USB HID (`ukbd0`/`ums0`) | `SPEC-004` | Planned |
+| **M5** | Gigabit Ethernet (`if_pano`), BSD TCP/IPv4 Stack, NFS Root & `telnetd` | `SPEC-002`, `SPEC-003` | Planned |
+| **M6** | USB Mass Storage (`sd0`) over ULPI Host & Persistent 4.4BSD FFS Root Filesystem | `SPEC-003` | Planned |
+| **M7** | Audio (`/dev/dsp`), Hardware Crypto Offload, Dual-Head CH7301C & Performance Polish | `SPEC-002`, `SPEC-004` | Planned |
+| **M8** | X11 (`KDrive`/`Xfbdev` over `/dev/fb0` + `ukbd0`/`ums0` + Unix Domain Sockets) | `SPEC-004` | Planned |
+
+---
+
+## Detailed Deliverables & Exit Gates
+
+### M0 — Repo Bootstrap, G2B Gateware Import & Architecture Specs
+- **Deliverables**: Fork/clone `sergev/LiteBSD` into `panobsd`, copy G2B gateware (`rtl/`), constraints (`constraints/`), stage-1 Boot ROM (`boot/rom/`), simulation models/testbenches (`sim/`), and flash/check tools (`tools/`); author `Makefile.pano`, `tools/check_licenses.py`, `README.md`, `docs/README.md`, `docs/milestones.md`, and `docs/specs/SPEC-000..004`.
+- **Exit Gate**: `check-tools`, `check-licenses`, `check-privacy`, `rv32-check`, `boot-rom`, `test-smoke-g2`, `test-caches`, `test-periph`, `test-ddr2`, and `test-panoflash` all pass cleanly.
+
+### M1 — Hazard3 `U_MODE`, `RV32IMAC_Zba_Zbb_Zbs` & MIPS-Style TLB RTL
+- **Deliverables**: Enable `U_MODE=1`, `EXTENSION_A=1`, `EXTENSION_ZBA=1`, `EXTENSION_ZBB=1`, and `EXTENSION_ZBS=1` on Hazard3; add clean `hazard3_mmu_tlb.v` (32-entry fully-associative 4 KB single-page TLB + M-mode custom CSRs `0x7C0`–`0x7C7` + `USEG`/`KSEG0`/`KSEG1`/`KSEG2` segmentation + `mstatus.MPRV` data translation) upstream of the PIPT caches and `ahb_interconnect.v`; add custom Icarus + Verilator MMU/trap/atomic/bitmanip tests.
+- **Exit Gate**: MMU RTL unit suite passes (`TLBR`/`TLBWI`/`TLBWR`/`TLBP`/ASID/Refill/Invalid/Modified/`MPRV`/U-mode isolation/`LR.W`/`SC.W`/`AMO*`), Verilator boot succeeds, and G2B Xilinx ISE build closes timing with `0` errors.
+
+### M2 — Two-Stage Bootloader (`boot_rom` + `panoboot`)
+- **Deliverables**: Keep the 16 KB Boot SRAM ROM for DDR2 calibration, `panoflash.py` recovery, and loading `panoboot` from SPI flash. Implement stage-2 `panoboot` supporting interactive UART/display prompts, persistent LittleFS boot config (`/boot/boot.cfg`), loading ELF32 kernels + `md0` ramdisks from SPIFS (`/boot/`), and **TFTP** booting over Gigabit Ethernet.
+- **Exit Gate**: Verilator and live G2B hardware boot `panoboot`, load persistent config + ELF32 kernel + ramdisk from SPIFS and TFTP cleanly.
+
+### M3 — LiteBSD `sys/riscv/` Kernel & Userland (`md0` -> `/bin/sh`)
+- **Deliverables**: Port LiteBSD machine-dependent layer (`sys/riscv/riscv/`: `locore.S`, `machdep.c`, `pmap.c`, `trap.c`, `clock.c`, `sys_machdep.c`, `copy.S`, `uart_pano.c`, `md_pano.c`), config/build integration, static RV32 `ilp32` ELF32 C runtime/syscalls/libc, and `md0` initial ramdisk FFS image with `/sbin/init`, `/bin/sh`, and core BSD utilities.
+- **Exit Gate**: Full LiteBSD multi-process boot (`init` -> `fork`/`execve`/`wait4`/pipes/MMU page faults/CoW) reaches interactive `/bin/sh` prompt on `uart0` in Verilator and on live G2B.
+
+### M4 — DVI/VGA Framebuffer Disconnectable Console & USB HID (`ukbd0`/`ums0`)
+- **Deliverables**: Framebuffer driver `/dev/fb0` (2D blitter `FillRect`/`CopyRect`, `64x64` hardware cursor, `mmap`), disconnectable VT100 terminal emulator on `/dev/fb0` (muxed/disconnectable from `/dev/console` via `ioctl`/KDB/X11 `KDSETMODE` semantics), and ULPI USB host driver for USB2514 hub + composite USB HID keyboard (`ukbd0`) and relative/wheel mouse (`ums0`).
+- **Exit Gate**: Interactive BSD shell session works locally on G2B HDMI/VGA monitor with USB keyboard input, hardware-scrolled VT100 text, and `ums0` / `/dev/fb0` verification tests.
+
+### M5 — Gigabit Ethernet (`if_pano`), BSD TCP/IPv4, NFS Root & `telnetd`
+- **Deliverables**: Native BSD `if_pano` Ethernet + MDIO driver for `eth_mac.v` (`1000/100/10 Mbps`), full 4.4BSD TCP/IPv4 stack, `dhclient`/`ifconfig`/`ping`, kernel **NFSv2/v3 root mount**, and `inetd`/`telnetd` remote shell logins.
+- **Exit Gate**: G2B netboots kernel via TFTP, mounts full LiteBSD root over NFS, and accepts concurrent `telnetd` + framebuffer VT100 sessions.
+
+### M6 — USB Mass Storage (`sd0`) & Persistent FFS Root
+- **Deliverables**: BBB SCSI USB Mass Storage class driver (`sd0`) over the ULPI host, BSD disklabel/slice probing, and native read/write 4.4BSD FFS root/usr/swap filesystem on USB flash/SSD.
+- **Exit Gate**: G2B boots kernel from SPIFS/TFTP and mounts read/write FFS `/` on `sd0a` cleanly across reboots.
+
+### M7 — Audio (`/dev/dsp`), Hardware Crypto & Dual-Head CH7301C
+- **Deliverables**: `WM8750` `/dev/dsp` OSS audio driver (ported audio RTL), `/dev/crypto` hardware AES-GCM/ChaCha20 offload, and secondary micro-HDMI `DVI1` head support.
+
+### M8 — X11 (`KDrive`/`Xfbdev`)
+- **Deliverables**: Port `Xfbdev` / tiny X11 server over `/dev/fb0` `mmap` + blitter/cursor acceleration, `ukbd0` + `ums0`, and BSD Unix domain sockets, running `twm` and `xterm` on Panologic G2B.

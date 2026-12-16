@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# PanoVNC — Milestone 0 Smoke Test Constraints for Panologic G2 (XC6SLX150-2 / XC6SLX100-3)
+
+CONFIG VCCAUX = "2.5";
+
+# 125 MHz clock from Marvell 88E1119R PHY CLK125 (Y13)
+NET "osc_clk" TNM_NET = "clk_osc";
+TIMESPEC "TS_osc_clk" = PERIOD "clk_osc" 8.000 ns HIGH 50%;
+NET "osc_clk" LOC = Y13 | IOSTANDARD = LVCMOS33;
+
+# Must stay HIGH so 88E1119R keeps outputting 125 MHz on Y13
+NET "eth_rst_n" LOC = R11 | IOSTANDARD = LVCMOS33;
+
+# User Button (Active Low) & RGB Pano Button LEDs (Active High)
+NET "button"    LOC = H12 | IOSTANDARD = LVCMOS33 | PULLUP;
+NET "led_red"   LOC = E12 | IOSTANDARD = LVCMOS33;
+NET "led_green" LOC = F13 | IOSTANDARD = LVCMOS33;
+NET "led_blue"  LOC = H13 | IOSTANDARD = LVCMOS33;

@@ -1,0 +1,26 @@
+# SPEC-003: Two-Stage Boot & Storage Architecture
+
+## 1. SPI Flash Policy & Partitioning (G2 Rev B, `16 MB`)
+SPI flash is **not** used as a general-purpose runtime root filesystem. On G2 Rev B (`M25P128`-compatible `16 MB`, `256 KB` sectors):
+- `0x000000 – 0x8FFFFF`: FPGA Golden + MultiBoot bitstream slots (preserved)
+- `0x900000 – 0x97FFFF` (`512 KB`): Stage-2 `panoboot` application image (`PTFW` header + LZ4-compressed ELF/binary), loaded and verified by Stage-1 Boot ROM
+- `0x980000 – 0x9BFFFF` (`256 KB`): Persistent `PTCF` hardware/network config sector
+- `0x9C0000 – 0xFFFFFF` (`~6.25 MB`): LittleFS boot volume (`/boot/`) holding **only**:
+  - Persistent bootloader configuration (`/boot/boot.cfg`: default kernel, bootargs, TFTP server/file, timeout, static/DHCP net mode)
+  - Kernel ELF32 image(s) (`/boot/vmunix`)
+  - Initial memory disk image (`/boot/ramdisk.fs`)
+
+## 2. Two-Stage Boot Flow
+1. **Stage 1 (`boot/rom/`, `16 KB` BRAM)**:
+   - Calibrates G2 dual-bank DDR2 read DQS tap (`0x1000_0028`).
+   - Checks `panoflash.py` Ethernet recovery (`UDP/5054` magic).
+   - Reads `PTFW` header at `0x900000`, validates CRC-32, LZ4-decompresses `panoboot` into DDR2 (`0x4000_0000`), and jumps with MMU disabled (`MTLB_CTRL.EN = 0`).
+2. **Stage 2 (`boot/panoboot/`, M2)**:
+   - Reads `/boot/boot.cfg` from LittleFS SPIFS and `PTCF` network config.
+   - Displays interactive countdown prompt on UART + DVI framebuffer (`autoboot` after timeout unless interrupted).
+   - Loads `PT_LOAD` segments of an ELF32 kernel (from SPIFS `/boot/vmunix` or TFTP `<server>:<path>`), loads optional `md0` ramdisk image into physical DDR2, passes a compact `bootinfo` struct (DDR2 size, MAC, EDID, ramdisk phys base/size, bootargs, cmdline), and jumps to kernel entry in M-mode (`MTLB_CTRL.EN = 0`).
+
+## 3. Root Filesystem Progression
+- **M3 (`md0`)**: In-memory FFS ramdisk in DDR2 loaded by `panoboot` (or embedded for Verilator).
+- **M5 (`nfs`)**: Diskless BSD **NFSv2/v3** root filesystem over Gigabit Ethernet (`if_pano`).
+- **M6 (`sd0`)**: USB Mass Storage (`sd0a`) 4.4BSD FFS read/write root/usr/swap via ULPI USB 2.0 host.

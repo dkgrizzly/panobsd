@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# PanoBSD — Hardware, Bootloader & Verification Makefile (Panologic G2 Rev B)
+
+SHELL := /bin/bash
+
+G2_PART        ?= xc6slx150-2-fgg484
+ISE_SETTINGS   ?= /opt/Xilinx/14.7/ISE_DS/settings64.sh
+XC3SPROG       ?= $(shell command -v xc3sprog || echo xc3sprog)
+
+YOSYS          ?= yosys
+IVERILOG       ?= iverilog
+VVP            ?= vvp
+VERILATOR      ?= verilator
+RV_PREFIX      ?= riscv64-unknown-elf-
+RV_GCC         := $(RV_PREFIX)gcc
+RV_OBJCOPY     := $(RV_PREFIX)objcopy
+RV_OBJDUMP     := $(RV_PREFIX)objdump
+RV_SIZE        := $(RV_PREFIX)size
+RV_ARCH        := -march=rv32imac_zba_zbb_zbs_zicsr_zifencei -mabi=ilp32
+RV_BOOT_ARCH   := -march=rv32imc_zicsr_zifencei -mabi=ilp32
+PYTHON         ?= python3
+HOST_SAN_FLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer -g
+HOST_SAN_ENV   := ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+
+BUILD_DIR      := build
+
+HAZARD3_INC    := -Irtl/third_party/hazard3 -Irtl/third_party/hazard3/arith
+HAZARD3_SRCS   := \
+	rtl/third_party/hazard3/hazard3_cpu_2port.v \
+	rtl/third_party/hazard3/hazard3_core.v \
+	rtl/third_party/hazard3/hazard3_frontend.v \
+	rtl/third_party/hazard3/hazard3_decode.v \
+	rtl/third_party/hazard3/hazard3_instr_decompress.v \
+	rtl/third_party/hazard3/hazard3_csr.v \
+	rtl/third_party/hazard3/hazard3_irq_ctrl.v \
+	rtl/third_party/hazard3/hazard3_pmp.v \
+	rtl/third_party/hazard3/hazard3_power_ctrl.v \
+	rtl/third_party/hazard3/hazard3_regfile_1w2r.v \
+	rtl/third_party/hazard3/hazard3_triggers.v \
+	rtl/third_party/hazard3/arith/hazard3_alu.v \
+	rtl/third_party/hazard3/arith/hazard3_branchcmp.v \
+	rtl/third_party/hazard3/arith/hazard3_mul_fast.v \
+	rtl/third_party/hazard3/arith/hazard3_muldiv_seq.v \
+	rtl/third_party/hazard3/arith/hazard3_onehot_encode.v \
+	rtl/third_party/hazard3/arith/hazard3_onehot_priority.v \
+	rtl/third_party/hazard3/arith/hazard3_onehot_priority_dynamic.v \
+	rtl/third_party/hazard3/arith/hazard3_priority_encode.v \
+	rtl/third_party/hazard3/arith/hazard3_shift_barrel.v
+
+VIDEO_SRCS     := \
+	rtl/vga/dp_bram_1024x32_cdc.v \
+	rtl/vga/dp_bram_cursor_64x64.v \
+	rtl/vga/blitter_2d.v \
+	rtl/vga/video_scanout.v \
+	rtl/vga/video_ctrl.v \
+	rtl/audio/idt_i2c_ctrl.v
+
+USB_SRCS       := \
+	rtl/usb/isp1760_bridge.v \
+	rtl/usb/ulpi_usb_host.v
+
+ETH_SRCS       := \
+	rtl/net/dp_bram_8x32.v \
+	rtl/net/eth_crc32.v \
+	rtl/net/eth_crc32_8b.v \
+	rtl/net/eth_mdio.v \
+	rtl/net/eth_mac.v
+
+CRYPTO_RTL_SRCS := \
+	rtl/third_party/secworks/aes/aes_sbox.v \
+	rtl/third_party/secworks/aes/aes_inv_sbox.v \
+	rtl/third_party/secworks/aes/aes_key_mem.v \
+	rtl/third_party/secworks/aes/aes_encipher_block.v \
+	rtl/third_party/secworks/aes/aes_decipher_block.v \
+	rtl/third_party/secworks/aes/aes_core.v \
+	rtl/third_party/secworks/chacha/chacha_qr.v \
+	rtl/third_party/secworks/chacha/chacha_core.v \
+	rtl/crypto/aes_enc_core.v \
+	rtl/crypto/ghash_core.v \
+	rtl/crypto/crypto_accel.v
+
+SOC_SRCS       := \
+	$(HAZARD3_SRCS) \
+	rtl/cpu/icache.v \
+	rtl/cpu/dcache.v \
+	rtl/cpu/ahb_interconnect.v \
+	rtl/mem/boot_sram.v \
+	rtl/mem/spi_master.v \
+	rtl/periph/timer_irq.v \
+	rtl/periph/uart_dbg.v \
+	rtl/periph/gpio_ctrl.v \
+	$(VIDEO_SRCS) \
+	$(USB_SRCS) \
+	$(ETH_SRCS) \
+	$(CRYPTO_RTL_SRCS) \
+	rtl/top/panovnc_soc.v
+
+G2_VID_SRCS    := \
+	rtl/vga/dvi_ch7301_tx.v \
+	rtl/boards/g2/g2_video_clkgen.v
+
+DDR2_SRCS      := \
+	rtl/mem/ddr2_phy_s6.v \
+	rtl/mem/ddr2_ctrl.v
+
+PV_VERSION     := $(shell tr -d '[:space:]' < VERSION)
+PV_VER_MAJOR   := $(word 1,$(subst ., ,$(PV_VERSION)))
+PV_VER_MINOR   := $(word 2,$(subst ., ,$(PV_VERSION)))
+PV_VER_PATCH   := $(word 3,$(subst ., ,$(PV_VERSION)))
+PV_GIT_REV     := $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo 00000000)
+PV_GIT_DIRTY   := $(shell git status --porcelain 2>/dev/null | grep -q . && echo 1 || echo 0)
+
+.PHONY: help check-tools check-licenses check-privacy rv32-check \
+        boot-rom test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 \
+        test-panoflash soc-g2-synth soc-g2-bit gateware-g2 soc-g2-prog clean
+
+help:
+	@echo "PanoBSD Hardware & Firmware Targets (Panologic G2 Rev B):"
+	@echo "  make -f Makefile.pano check-tools    - Verify Yosys, ISE 14.7, Icarus, Verilator & RV32 GCC"
+	@echo "  make -f Makefile.pano check-licenses - Verify GPL-3.0-or-later SPDX on PanoBSD rtl/boot/sim/tools"
+	@echo "  make -f Makefile.pano check-privacy  - Verify zero private LAN IPs or real hardware MACs"
+	@echo "  make -f Makefile.pano rv32-check     - Verify RV32IMAC_Zba_Zbb_Zbs compiler build"
+	@echo "  make -f Makefile.pano boot-rom       - Build <=8 KB stage-1 Boot ROM (build/boot.bin & boot.hex)"
+	@echo "  make -f Makefile.pano test-smoke-g2  - Run G2 smoke RTL simulation"
+	@echo "  make -f Makefile.pano test-caches    - Run I-Cache / D-Cache / AHB Icarus testbench"
+	@echo "  make -f Makefile.pano test-periph    - Run Timer / UART / GPIO / SPI Master Icarus testbench"
+	@echo "  make -f Makefile.pano test-ddr2      - Run G2 Dual-Bank DDR2 JEDEC Icarus testbench"
+	@echo "  make -f Makefile.pano test-panoflash - Run panoflash.py unit tests"
+	@echo "  make -f Makefile.pano gateware-g2    - Build G2B XC6SLX150 bitstream & build/gateware_g2.bin"
+	@echo "  make -f Makefile.pano soc-g2-prog    - Program G2B over JTAG via xc3sprog"
+	@echo "  make -f Makefile.pano clean          - Remove build/ and obj_dir/"
+
+check-tools:
+	@echo "=== Checking PanoBSD Toolchain ==="
+	@$(YOSYS) -V
+	@$(IVERILOG) -V | head -n 1
+	@$(VERILATOR) --version
+	@$(RV_GCC) --version | head -n 1
+	@test -f "$(ISE_SETTINGS)" && echo "ISE 14.7 CLI: $(ISE_SETTINGS)" || echo "Note: ISE settings not visible at $(ISE_SETTINGS) (required for gateware-g2)"
+	@command -v $(XC3SPROG) >/dev/null 2>&1 && echo "xc3sprog: $$(command -v $(XC3SPROG))" || echo "Note: xc3sprog not on PATH"
+
+check-licenses:
+	@$(PYTHON) tools/check_licenses.py
+
+check-privacy:
+	@$(PYTHON) tools/check_privacy.py
+
+$(BUILD_DIR):
+	@mkdir -p $(BUILD_DIR)
+
+rv32-check: $(BUILD_DIR)
+	$(RV_GCC) $(RV_ARCH) -Os -Wall -Werror -ffreestanding -nostdlib \
+		-Wl,-e,_start -Ttext=0x80000000 tools/rv32_smoke.c -lgcc -o $(BUILD_DIR)/rv32_smoke_nostdlib.elf
+	$(RV_GCC) $(RV_ARCH) -Os -Wall -Werror -DUSE_PICOLIBC --specs=picolibc.specs \
+		-Wl,--defsym=__flash=0x00000000,--defsym=__ram=0x00080000 \
+		tools/rv32_smoke.c -o $(BUILD_DIR)/rv32_smoke_picolibc.elf
+	$(RV_OBJDUMP) -f $(BUILD_DIR)/rv32_smoke_nostdlib.elf | grep -E "elf32-(littleriscv|riscv)"
+	$(RV_OBJDUMP) -f $(BUILD_DIR)/rv32_smoke_picolibc.elf | grep -E "elf32-(littleriscv|riscv)"
+	$(RV_SIZE) $(BUILD_DIR)/rv32_smoke_nostdlib.elf $(BUILD_DIR)/rv32_smoke_picolibc.elf
+
+boot-rom: $(BUILD_DIR)
+	$(RV_GCC) $(RV_BOOT_ARCH) -Os -Wall -Werror -ffreestanding -nostdlib \
+		-Iboot/rom -Wl,-T,boot/rom/boot.ld \
+		boot/rom/start.S boot/rom/boot_main.c boot/rom/lz4_dec.c \
+		-o $(BUILD_DIR)/boot.elf
+	$(RV_OBJCOPY) -O binary $(BUILD_DIR)/boot.elf $(BUILD_DIR)/boot.bin
+	$(RV_SIZE) $(BUILD_DIR)/boot.elf
+	@test $$(stat -c%s $(BUILD_DIR)/boot.bin) -le 8192 || \
+		(echo "ERROR: boot.bin exceeds 8192 bytes" && exit 1)
+	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/boot.bin -o $(BUILD_DIR)/boot.hex --words 2048
+
+smoke-g2-sim: $(BUILD_DIR)
+	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_smoke_g2.vvp \
+		rtl/boards/g2/smoke_g2_top.v sim/tb/tb_smoke_g2.v
+	$(VVP) $(BUILD_DIR)/tb_smoke_g2.vvp
+
+test-smoke-g2: smoke-g2-sim
+
+test-caches: $(BUILD_DIR)
+	$(IVERILOG) -g2012 -Wall -o $(BUILD_DIR)/tb_caches.vvp \
+		rtl/cpu/icache.v rtl/cpu/dcache.v rtl/cpu/ahb_interconnect.v \
+		sim/models/sim_ram.v sim/tb/tb_caches.v
+	$(VVP) $(BUILD_DIR)/tb_caches.vvp
+
+test-periph: $(BUILD_DIR)
+	$(IVERILOG) -g2012 -Wall -o $(BUILD_DIR)/tb_periph.vvp \
+		rtl/periph/timer_irq.v rtl/periph/uart_dbg.v rtl/periph/gpio_ctrl.v \
+		rtl/mem/spi_master.v sim/models/m25p80_model.v sim/tb/tb_periph.v
+	$(VVP) $(BUILD_DIR)/tb_periph.vvp
+
+test-ddr2: $(BUILD_DIR)
+	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_ddr2_ctrl.vvp \
+		$(DDR2_SRCS) sim/models/ddr2_model.v sim/tb/tb_ddr2_ctrl.v
+	$(VVP) $(BUILD_DIR)/tb_ddr2_ctrl.vvp
+
+test-panoflash:
+	$(PYTHON) tools/test_panoflash.py
+
+soc-g2-synth: boot-rom
+	$(YOSYS) -q -l $(BUILD_DIR)/g2_synth.log -p "\
+		verilog_defines -DTARGET_XC6S -DHAZARD3_NO_ASSERTIONS -DHAZARD3_REGFILE_RAM_STYLE_DISTRIBUTED \
+		  -DGW_VER_MAJOR=8'd$(PV_VER_MAJOR) -DGW_VER_MINOR=8'd$(PV_VER_MINOR) \
+		  -DGW_VER_PATCH=8'd$(PV_VER_PATCH) -DGW_VER_FLAGS=8'd$(PV_GIT_DIRTY) \
+		  -DGW_GIT_REV=32'h$(PV_GIT_REV); \
+		read_verilog $(HAZARD3_INC) $(SOC_SRCS) $(DDR2_SRCS) $(G2_VID_SRCS) rtl/boards/g2/g2_clock_reset.v rtl/boards/g2/panovnc_g2_top.v; \
+		synth_xilinx -family xc6s -ise -flatten -nowidelut -top panovnc_g2_top; \
+		delete t:\$$scopeinfo; \
+		stat; \
+		setundef -zero t:RAMB16* t:RAMB8*; \
+		write_edif -pvector ang $(BUILD_DIR)/panovnc_g2_top.edif"
+	$(PYTHON) tools/fix_xilinx_edif.py $(BUILD_DIR)/panovnc_g2_top.edif
+	@grep -E "Number of cells:|PLL_BASE|RAMB16BWER|RAMB8BWER|DSP48A1" $(BUILD_DIR)/g2_synth.log || true
+
+soc-g2-bit: soc-g2-synth
+	set -e; source "$(ISE_SETTINGS)" >/dev/null 2>&1; \
+	cd $(BUILD_DIR) && \
+	ngdbuild -aul -p $(G2_PART) -uc ../constraints/pano_g2.ucf panovnc_g2_top.edif panovnc_g2_top.ngd && \
+	map -p $(G2_PART) -pr b -ol high -xe n -mt 2 -w -o panovnc_g2_top_map.ncd panovnc_g2_top.ngd panovnc_g2_top.pcf && \
+	par -ol high -xe n -mt 4 -w panovnc_g2_top_map.ncd panovnc_g2_top.ncd panovnc_g2_top.pcf && \
+	trce -v 3 -s 2 -n 3 -fastpaths panovnc_g2_top.ncd panovnc_g2_top.pcf -o panovnc_g2_top.twr && \
+	bitgen -w -g Binary:Yes -g StartupClk:Cclk -g ConfigRate:26 -g Compress panovnc_g2_top.ncd panovnc_g2_top.bit panovnc_g2_top.pcf && \
+	$(PYTHON) ../tools/bit2bin.py panovnc_g2_top.bit -o gateware_g2.bin && \
+	bitgen -w -g StartupClk:JtagClk panovnc_g2_top.ncd panovnc_g2_top_jtag.bit panovnc_g2_top.pcf
+	@ls -lh $(BUILD_DIR)/panovnc_g2_top.bit $(BUILD_DIR)/gateware_g2.bin $(BUILD_DIR)/panovnc_g2_top_jtag.bit
+	@grep -E "Timing errors:|0 errors" $(BUILD_DIR)/panovnc_g2_top.twr | head -n 5 || true
+
+gateware-g2: soc-g2-bit
+
+soc-g2-prog:
+	$(XC3SPROG) -c xpc $(BUILD_DIR)/panovnc_g2_top_jtag.bit
+
+clean:
+	rm -rf $(BUILD_DIR) obj_dir

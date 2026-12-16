@@ -1,15 +1,55 @@
-LiteBSD
-======
+# PanoBSD
 
-LiteBSD is a variant of 4.4BSD operating system adapted for microcontrollers.
-Currently, only the Microchip PIC32MZ family is supported as a target.
-It is equipped with MMU with paging support, and 512kbytes of on-chip RAM.
-These resources are enough to build a compact networked embedded system.
+**PanoBSD** is a **4.4BSD-Lite2** (**LiteBSD**) operating system port to the **Hazard3 RISC-V** core on **Panologic G2 Rev B** (`XC6SLX150-2FGG484`) hardware. The kernel runs in RISC-V **M-mode**, user processes run in **U-mode**, and a custom MIPS-style software-managed TLB translates virtual addresses.
 
-For more information, see [LiteBSD Wiki pages](https://github.com/sergev/LiteBSD/wiki).
+## Milestone Status
 
-Precompiled binaries for several PIC32MZ boards are available from
-[Autobuild Download page](http://litebsd.org/wiki/autobuild.php).
+| Milestone | Scope | Status |
+| :--- | :--- | :--- |
+| **M0** | Repo Bootstrap, G2B Gateware Import, Build Rules & Architecture Specs | Complete (Sim Verified) |
+| **M1** | Hazard3 `U_MODE`, `RV32IMAC_Zba_Zbb_Zbs` & 32-Entry Software-Managed TLB RTL | Planned |
+| **M2** | Two-Stage Boot (`boot_rom` + `panoboot` with SPIFS & TFTP Boot) | Planned |
+| **M3** | LiteBSD `sys/riscv/` Kernel Bring-Up, UART Console & Memory Disk (`md0`) | Planned |
+| **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & USB HID (`ukbd0`/`ums0`) | Planned |
+| **M5** | Gigabit Ethernet (`if_pano`), BSD TCP/IPv4, NFS Root & `telnetd` | Planned |
+| **M6** | USB Mass Storage (`sd0`) & Persistent 4.4BSD FFS Root Filesystem | Planned |
+| **M7** | Audio (`/dev/dsp`), Hardware Crypto Offload & Dual-Head CH7301C | Planned |
+| **M8** | X11 (`KDrive`/`Xfbdev` over `/dev/fb0` + `ukbd0`/`ums0`) | Planned |
 
-If you are looking for the LiteBSD ports tree please see
-[this repository](https://github.com/ibara/LiteBSD-Ports).
+See [docs/milestones.md](docs/milestones.md) for milestone details.
+
+---
+
+## Features
+
+- **CPU & MMU**: Hazard3 runs `RV32IMAC` with bitmanip (`Zba`/`Zbb`/`Zbs`), M-mode kernel, U-mode processes, and a 32-entry MIPS-style software-managed TLB.
+- **Two-Stage Boot & Storage**: The 16 KB Boot ROM calibrates 128 MB DDR2 and loads `panoboot`. SPI flash holds boot settings, the kernel ELF, and an initial ramdisk, while NFS and USB drives provide full root filesystems.
+- **Consoles**: Interactive access uses the debug UART, a disconnectable blitter-accelerated DVI/VGA VT100 framebuffer console with USB HID keyboard and mouse, and `telnetd` over Ethernet.
+- **Networking & Graphics Goal**: Gigabit Ethernet runs the 4.4BSD TCP/IPv4 stack and NFS client. A memory-mappable `/dev/fb0` device with 2D blitter and hardware cursor ioctls prepares the system for X11.
+
+---
+
+## Building & Verification
+
+```sh
+# 1. Verify toolchain, licenses, privacy hygiene & compiler
+make -f Makefile.pano check-tools check-licenses check-privacy rv32-check
+
+# 2. Run M0 RTL & tool tests
+make -f Makefile.pano boot-rom test-smoke-g2 test-caches test-periph test-ddr2 test-panoflash
+
+# 3. Build G2 Rev B gateware (Yosys + Xilinx ISE 14.7)
+make -f Makefile.pano gateware-g2
+```
+
+Browse the full documentation in [docs/README.md](docs/README.md).
+
+---
+
+## License
+
+PanoBSD combines multiple open-source components:
+
+- **LiteBSD / 4.4BSD-Lite2 OS (`sys/`, `bin/`, `sbin/`, `lib/`, `usr.*`)**: **3-Clause BSD License**. See [COPYRIGHT](COPYRIGHT).
+- **PanoBSD Gateware, Bootloader, Constraints & Tools (`rtl/`, `boot/`, `constraints/`, `sim/`, `tools/`)**: **GNU GPL v3.0 or later** (`GPL-3.0-or-later`). See [LICENSE.GPL3](LICENSE.GPL3).
+- **Hazard3 CPU Core (`rtl/third_party/hazard3/`)**: **Apache-2.0**. See [rtl/third_party/hazard3/LICENSE](rtl/third_party/hazard3/LICENSE).

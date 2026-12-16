@@ -7,3 +7,11 @@
 
 DESTDIR
 sdcard.img
+
+build/
+obj_dir/
+*.vvp
+*.vcd
+*.bit
+*.ptfw
+__pycache__/
