@@ -215,7 +215,7 @@ def main() -> int:
                     print(f"VFS_DAT failed at off=0x{off:X} status={st}", file=sys.stderr)
                     return 1
                 off += len(chunk)
-            st, r0, _, _ = rpc_call(sock, args.host, args.port, CMD_VFS_CMT, crc, 0, seq=seq, retries=1, timeout_s=30.0)
+            st, r0, _, _ = rpc_call(sock, args.host, args.port, CMD_VFS_CMT, crc, 0, seq=seq, retries=1, timeout_s=90.0)
             if st != 0:
                 print(f"VFS_CMT failed status={st} (rc={r0})", file=sys.stderr)
                 return 1

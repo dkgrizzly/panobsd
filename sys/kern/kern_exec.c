@@ -346,9 +346,15 @@ getheader(p, ndp, file_size, hdr)
             return ENOEXEC;
         if (exdata.elf_hdr.e_type != ET_EXEC)
             return ENOEXEC;
+#ifdef __riscv
+        if (exdata.elf_hdr.e_machine != EM_RISCV ||
+            exdata.elf_hdr.e_version != EV_CURRENT)
+            return ENOEXEC;
+#else
         if (exdata.elf_hdr.e_machine != EM_MIPS ||
             exdata.elf_hdr.e_version != EV_CURRENT)
             return ENOEXEC;
+#endif
         if (exdata.elf_hdr.e_phentsize != sizeof(struct elf_phdr) ||
             exdata.elf_hdr.e_phoff == 0 ||
             exdata.elf_hdr.e_phnum == 0)
@@ -381,7 +387,8 @@ getheader(p, ndp, file_size, hdr)
 
         hdr->text  = roundup(segment[0].p_filesz, NBPG);
         hdr->data  = roundup(segment[1].p_filesz, NBPG);
-        hdr->bss   = segment[1].p_memsz - hdr->data;
+        hdr->bss   = (segment[1].p_memsz > hdr->data) ?
+            (segment[1].p_memsz - hdr->data) : 0;
         hdr->entry = exdata.elf_hdr.e_entry;
 
         hdr->virtual_offset = segment[0].p_vaddr;

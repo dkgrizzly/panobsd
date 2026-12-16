@@ -1,0 +1,28 @@
+#
+# PanoBSD machine configuration: Pano Logic G2 Rev B (PANOG2B)
+#
+machine         "riscv"
+cpu             "HAZARD3"
+ident           "PANOG2B"
+
+options         SWAPPAGER
+options         VNODEPAGER
+options         DEVPAGER
+options         DIAGNOSTIC
+options         FIFO
+options         FFS
+
+options         "NKMEMCLUSTERS=256"
+options         "NMBCLUSTERS=64"
+options         "NBUF=64"
+options         "BUFPAGES=64"
+options         "HZ=100"
+options         "TIMEZONE=0"
+options         "DST=0"
+options         "MAXUSERS=4"
+
+config          vmunix root on md0a swap on none
+
+device          uart0
+device          md0
+pseudo-device   pty 4

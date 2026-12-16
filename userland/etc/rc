@@ -1,0 +1,7 @@
+#!/bin/sh
+HOME=/
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export HOME PATH
+
+echo "PanoBSD /etc/rc complete"
+exit 0

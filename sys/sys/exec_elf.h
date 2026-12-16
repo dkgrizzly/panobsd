@@ -157,6 +157,7 @@ struct elf_ehdr {
 #define EM_COLDFIRE     52      /* Motorola Coldfire */
 #define EM_68HC12       53      /* Motorola MC68HC12 */
 #define EM_VAX          75      /* DIGITAL VAX */
+#define EM_RISCV        243     /* RISC-V */
 #define EM_ALPHA_EXP    36902   /* used by NetBSD/alpha; obsolete */
 #define EM_NUM          36903
 

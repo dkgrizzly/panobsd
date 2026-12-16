@@ -1,0 +1,404 @@
+/*
+ * Copyright (c) 1988 University of Utah.
+ * Copyright (c) 1992, 1993
+ *      The Regents of the University of California.  All rights reserved.
+ * Copyright (c) 2014 Serge Vakulenko
+ * Copyright (c) 2026 PanoBSD Contributors. All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3. Neither the name of the University nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ */
+
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/signalvar.h>
+#include <sys/kernel.h>
+#include <sys/map.h>
+#include <sys/proc.h>
+#include <sys/buf.h>
+#include <sys/reboot.h>
+#include <sys/conf.h>
+#include <sys/file.h>
+#include <sys/callout.h>
+#include <sys/malloc.h>
+#include <sys/mbuf.h>
+#include <sys/msgbuf.h>
+#include <sys/ioctl.h>
+#include <sys/tty.h>
+#include <sys/user.h>
+#include <sys/exec.h>
+#include <sys/mount.h>
+#include <sys/syscallargs.h>
+#include <sys/sysctl.h>
+#ifdef SYSVSHM
+#include <sys/shm.h>
+#endif
+
+#include <vm/vm_kern.h>
+
+#include <machine/cpu.h>
+#include <machine/reg.h>
+#include <machine/psl.h>
+#include <machine/pte.h>
+#include <machine/pmap.h>
+#include <machine/machConst.h>
+#include <machine/assym.h>
+#include <machine/bootinfo.h>
+
+_Static_assert(__builtin_offsetof(struct user, u_pcb.pcb_regs) == U_PCB_REGS,
+    "U_PCB_REGS mismatch");
+_Static_assert(__builtin_offsetof(struct user, u_pcb.pcb_context) == U_PCB_CONTEXT,
+    "U_PCB_CONTEXT mismatch");
+_Static_assert(__builtin_offsetof(struct user, u_pcb.pcb_onfault) == U_PCB_ONFAULT,
+    "U_PCB_ONFAULT mismatch");
+_Static_assert(__builtin_offsetof(struct user, u_pcb.pcb_segtab) == U_PCB_SEGTAB,
+    "U_PCB_SEGTAB mismatch");
+
+char machine[] = "riscv";
+char cpu_model[] = "Hazard3 RV32IMAC_Zba_Zbb_Zbs";
+
+int     physmem;
+int     maxmem;
+int     max_tlbpid = 255;
+int     astpending;
+int     want_resched;
+int     boothowto = 0;
+int     dumpsize = 0;
+long    dumplo = 0;
+int     msgbufmapped = 0;
+
+struct  user *proc0paddr;
+extern  void *cur_segtab;
+extern  vm_offset_t virtual_end;
+extern  void pmap_bootstrap __P((vm_offset_t, vm_offset_t));
+
+struct panobsd_bootinfo bootinfo;
+int bootinfo_valid = 0;
+
+#ifndef BUFPAGES
+#define BUFPAGES 0
+#endif
+
+#ifdef NBUF
+int     nbuf = NBUF;
+#else
+int     nbuf = 0;
+#endif
+int     bufpages = BUFPAGES;
+
+vm_map_t buffer_map;
+vm_map_t phys_map;
+
+struct sigframe {
+    int     sf_signum;
+    int     sf_code;
+    struct  sigcontext *sf_scp;
+    sig_t   sf_handler;
+    struct  sigcontext sf_sc;
+};
+
+void
+mach_init(unsigned bootinfo_phys, unsigned magic)
+{
+    extern char _end[];
+    vm_offset_t v;
+    vm_offset_t max_phys_end;
+    vm_offset_t msgbuf_pa;
+    struct panobsd_bootinfo *bi;
+    int i;
+
+    consinit();
+
+    bi = (struct panobsd_bootinfo *)PHYS_TO_KSEG0(bootinfo_phys);
+    if (magic == PANOBSD_BOOTINFO_MAGIC &&
+        bi->magic == PANOBSD_BOOTINFO_MAGIC &&
+        bi->version == PANOBSD_BOOTINFO_VERSION) {
+        bcopy(bi, &bootinfo, sizeof(bootinfo));
+        bootinfo_valid = 1;
+    } else {
+        bzero(&bootinfo, sizeof(bootinfo));
+        bootinfo.mem_base = DRAM_PHYS_BASE;
+        bootinfo.mem_size = DRAM_PHYS_SIZE;
+    }
+
+    max_phys_end = PANOBOOT_LOAD_ADDR;
+    if (bootinfo.ramdisk_phys >= DRAM_PHYS_BASE &&
+        bootinfo.ramdisk_size > 0 &&
+        bootinfo.ramdisk_phys < max_phys_end) {
+        max_phys_end = bootinfo.ramdisk_phys;
+    }
+    if (bootinfo.mem_base == DRAM_PHYS_BASE && bootinfo.mem_size > 0) {
+        vm_offset_t mem_top = bootinfo.mem_base + bootinfo.mem_size;
+        if (mem_top < max_phys_end)
+            max_phys_end = mem_top;
+    }
+
+    max_phys_end = riscv_trunc_page(max_phys_end);
+    msgbuf_pa = max_phys_end - riscv_round_page(sizeof(struct msgbuf));
+    max_phys_end = msgbuf_pa;
+
+    msgbufp = (struct msgbuf *)PHYS_TO_KSEG0(msgbuf_pa);
+    msgbufp->msg_magic = 0;
+    msgbufmapped = 1;
+
+    physmem = btoc(max_phys_end - DRAM_PHYS_BASE);
+    maxmem = physmem;
+
+    /* Start table allocation immediately after kernel _end in KSEG0 */
+    v = riscv_round_page((vm_offset_t)_end);
+
+#define valloc(name, type, num) \
+    (name) = (type *)v; v = (vm_offset_t)((name) + (num))
+#define valloclim(name, type, num, lim) \
+    (name) = (type *)v; v = (vm_offset_t)((lim) = ((name) + (num)))
+
+    valloclim(callout, struct callout, ncallout, callfree);
+    valloc(swapmap, struct map, nswapmap = maxproc * 2);
+#ifdef SYSVSHM
+    valloc(shmsegs, struct shmid_ds, shminfo.shmmni);
+#endif
+    valloc(swbuf, struct buf, nswbuf);
+    if (nbuf == 0)
+        nbuf = 32;
+    if (bufpages == 0)
+        bufpages = nbuf;
+    valloc(buf, struct buf, nbuf);
+
+    /*proc0 u-area right after static kernel tables */
+    v = riscv_round_page(v);
+    proc0paddr = (struct user *)v;
+    v += UPAGES * NBPG;
+    bzero((caddr_t)proc0paddr, UPAGES * NBPG);
+
+    proc0.p_addr = proc0paddr;
+    proc0.p_md.md_regs = (int *)(UADDR + U_PCB_REGS);
+    proc0paddr->u_pcb.pcb_segtab = NULL;
+
+    for (i = 0; i < UPAGES; i++) {
+        vm_offset_t u_pa = KSEG0_TO_PHYS((vm_offset_t)proc0paddr + i * NBPG);
+        unsigned pte = PG_PFNUM(u_pa) | PG_C | PG_W | PG_R | PG_D | PG_V;
+        proc0.p_md.md_upte[i] = pte;
+        tlb_write_wired(i, (UADDR + i * NBPG) | 1u, pte);
+    }
+    asm volatile ("csrw %0, %1" : : "i"(CSR_MTLB_WIRED), "r"(MTLB_WIRED_COUNT));
+    cur_segtab = NULL;
+    tlb_set_asid(1);
+
+    pmap_bootstrap(v, max_phys_end);
+
+    proc0paddr = (struct user *)UADDR;
+    proc0.p_addr = proc0paddr;
+    curproc = &proc0;
+}
+
+void
+initcpu(void)
+{
+    cur_cpl = IPL_NONE;
+    PANO_IRQ_ENABLE |= PANO_IRQ_UART_RX;
+    asm volatile ("csrw mie, %0" : : "r"(MIE_MTIE | MIE_MEIE));
+    asm volatile ("csrsi mstatus, %0" : : "i"(MSTATUS_MIE));
+}
+
+void
+cpu_startup(void)
+{
+    unsigned i;
+    int base, residual;
+    vm_offset_t minaddr, maxaddr;
+    vm_size_t size;
+
+    printf("%s", version);
+    printf("cpu: %s at 50 MHz\n", cpu_model);
+    printf("real mem = %d kbytes\n", ctob(physmem) >> 10);
+
+    size = MAXBSIZE * nbuf;
+    buffer_map = kmem_suballoc(kernel_map, (vm_offset_t *)&buffers,
+        &maxaddr, size, TRUE);
+    minaddr = (vm_offset_t)buffers;
+    if (vm_map_find(buffer_map, vm_object_allocate(size), (vm_offset_t)0,
+        &minaddr, size, FALSE) != KERN_SUCCESS)
+        panic("startup: cannot allocate buffers");
+
+    base = bufpages / nbuf;
+    residual = bufpages % nbuf;
+    for (i = 0; i < (unsigned)nbuf; i++) {
+        vm_size_t curbufsize;
+        vm_offset_t curbuf;
+
+        curbuf = (vm_offset_t)buffers + i * MAXBSIZE;
+        curbufsize = CLBYTES * ((int)i < residual ? base + 1 : base);
+        vm_map_pageable(buffer_map, curbuf, curbuf + curbufsize, FALSE);
+        vm_map_simplify(buffer_map, curbuf);
+    }
+
+    phys_map = kmem_suballoc(kernel_map, &minaddr, &maxaddr, VM_PHYS_SIZE, TRUE);
+
+    mclrefcnt = (char *)malloc(NMBCLUSTERS + CLBYTES / MCLBYTES, M_MBUF, M_NOWAIT);
+    bzero(mclrefcnt, NMBCLUSTERS + CLBYTES / MCLBYTES);
+    mb_map = kmem_suballoc(kernel_map, (vm_offset_t *)&mbutl, &maxaddr,
+        VM_MBUF_SIZE, FALSE);
+
+    callfree = callout;
+    for (i = 1; i < (unsigned)ncallout; i++)
+        callout[i - 1].c_next = &callout[i];
+    callout[ncallout - 1].c_next = NULL;
+
+    printf("avail mem = %d kbytes\n", ptoa(cnt.v_free_count) >> 10);
+    printf("using %d buffers containing %d bytes of memory\n",
+        nbuf, bufpages * CLBYTES);
+
+    initcpu();
+    bufinit();
+    configure();
+}
+
+void
+setregs(struct proc *p, u_long entry)
+{
+    int sp = p->p_md.md_regs[SP];
+
+    bzero((caddr_t)p->p_md.md_regs, TF_BYTES);
+    p->p_md.md_regs[SP] = sp;
+    p->p_md.md_regs[PC] = entry & ~1u;
+    p->p_md.md_regs[SR] = PSL_USERSET;
+    p->p_md.md_flags = 0;
+}
+
+void
+sendsig(sig_t catcher, int sig, int mask, u_long code)
+{
+    struct proc *p = curproc;
+    struct sigframe *fp;
+    int *regs = p->p_md.md_regs;
+    struct sigacts *psp = p->p_sigacts;
+    int oonstack, fsize;
+    struct sigcontext ksc;
+    extern char sigcode[], esigcode[];
+
+    oonstack = psp->ps_sigstk.ss_flags & SA_ONSTACK;
+    fsize = sizeof(struct sigframe);
+
+    if ((psp->ps_flags & SAS_ALTSTACK) &&
+        !(psp->ps_sigstk.ss_flags & SA_ONSTACK) &&
+        (psp->ps_sigonstack & sigmask(sig))) {
+        fp = (struct sigframe *)(((u_long)psp->ps_sigstk.ss_base +
+            psp->ps_sigstk.ss_size - fsize) & ~15ul);
+        psp->ps_sigstk.ss_flags |= SA_ONSTACK;
+    } else {
+        fp = (struct sigframe *)(((u_long)regs[SP] - fsize) & ~15ul);
+    }
+
+    if ((unsigned)fp <= USRSTACK - ctob(p->p_vmspace->vm_ssize))
+        (void)grow(p, (unsigned)fp);
+
+    bzero(&ksc, sizeof(ksc));
+    ksc.sc_onstack = oonstack;
+    ksc.sc_mask = mask;
+    ksc.sc_pc = regs[PC];
+    ksc.sc_regs[0] = 0xACEDBADE;
+    bcopy(&regs[1], &ksc.sc_regs[1], 31 * sizeof(int));
+
+    if (copyout(&ksc, &fp->sf_sc, sizeof(ksc))) {
+        SIGACTION(p, SIGILL) = SIG_DFL;
+        sig = sigmask(SIGILL);
+        p->p_sigignore &= ~sig;
+        p->p_sigcatch &= ~sig;
+        p->p_sigmask &= ~sig;
+        psignal(p, SIGILL);
+        return;
+    }
+
+    regs[A0] = sig;
+    regs[A1] = code;
+    regs[A2] = (int)&fp->sf_sc;
+    regs[A3] = (int)catcher;
+    regs[PC] = (int)catcher;
+    regs[SP] = (int)fp;
+    regs[RA] = (int)PS_STRINGS - (esigcode - sigcode);
+}
+
+int
+sigreturn(struct proc *p, struct sigreturn_args *uap, register_t *retval)
+{
+    struct sigcontext *scp = SCARG(uap, sigcntxp);
+    int *regs = p->p_md.md_regs;
+    struct sigcontext ksc;
+    int error;
+
+    error = copyin(scp, &ksc, sizeof(ksc));
+    if (error || ksc.sc_regs[0] != (int)0xACEDBADE)
+        return EINVAL;
+
+    if (ksc.sc_onstack & 1)
+        p->p_sigacts->ps_sigstk.ss_flags |= SA_ONSTACK;
+    else
+        p->p_sigacts->ps_sigstk.ss_flags &= ~SA_ONSTACK;
+
+    p->p_sigmask = ksc.sc_mask & ~sigcantmask;
+    regs[PC] = ksc.sc_pc;
+    bcopy(&ksc.sc_regs[1], &regs[1], 31 * sizeof(int));
+    return EJUSTRETURN;
+}
+
+int waittime = -1;
+
+void
+boot(int howto)
+{
+    struct proc *p = curproc;
+
+    if (p)
+        savectx(&p->p_addr->u_pcb);
+
+    boothowto = howto;
+    if (!(howto & RB_NOSYNC) && waittime < 0) {
+        waittime = 0;
+        spl0();
+        printf("syncing disks... ");
+        if (panicstr == 0)
+            vnode_pager_umount(NULL);
+        sync(p, NULL, NULL);
+        if (panicstr == 0)
+            vfs_unmountall();
+        printf("done\n");
+        resettodr();
+    }
+
+    splhigh();
+    if (!(howto & RB_HALT)) {
+        printf("rebooting...\n");
+        PANO_SOFT_RESET = PANO_SOFT_RESET_MAGIC;
+    }
+    printf("halted\n");
+    for (;;)
+        asm volatile ("wfi");
+}
+
+void
+dumpconf(void)
+{
+    dumpsize = physmem;
+    dumplo = 0;
+}
+
+void
+microtime(struct timeval *tvp)
+{
+    int s = splhigh();
+    *tvp = time;
+    splx(s);
+}
+
+#ifndef _SYS_SYSMACROS_H
+/* Provided here if needed by MI code referencing sigreturn args */
+#endif

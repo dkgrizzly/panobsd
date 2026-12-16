@@ -16,6 +16,7 @@ int main(int argc, char **argv)
     top->clk_100 = 0;
     top->rst_n   = 0;
     top->button  = 1; // Active-LOW on G2
+    top->uart_rxd = 1;
 
     // UART 115200 baud @ 50 MHz clk_50 = 434 clk_50 cycles per bit
     const int BIT_CLKS = 434;

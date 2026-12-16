@@ -16,6 +16,7 @@ int main(int argc, char **argv)
     top->clk_100 = 0;
     top->rst_n   = 0;
     top->button  = 1;
+    top->uart_rxd = 1;
 
     const int BIT_CLKS = 434;
     int rx_state = 0;

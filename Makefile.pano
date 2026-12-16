@@ -112,7 +112,7 @@ PV_GIT_REV     := $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo 00000
 PV_GIT_DIRTY   := $(shell git status --porcelain 2>/dev/null | grep -q . && echo 1 || echo 0)
 
 .PHONY: help check-tools check-licenses check-privacy rv32-check \
-        boot-rom panoboot mkspifs test-panoboot-host test-m2-verilator \
+        boot-rom panoboot mkspifs ufstool test-panoboot-host test-m2-verilator \
         test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 \
         test-m1-mmu test-m1-verilator test-panoflash soc-g2-synth soc-g2-bit \
         gateware-g2 soc-g2-prog clean
@@ -269,6 +269,26 @@ $(BUILD_DIR)/mkspifs: $(BUILD_DIR) tools/mkspifs.c boot/third_party/littlefs/lfs
 
 mkspifs: $(BUILD_DIR)/mkspifs
 
+UFSTOOL_SRCS := \
+	contrib/ufstool/ufstool.c \
+	contrib/ufstool/manifest.c \
+	contrib/ufstool/block.c \
+	contrib/ufstool/cgroup.c \
+	contrib/ufstool/disk.c \
+	contrib/ufstool/inode.c \
+	contrib/ufstool/sblock.c \
+	contrib/ufstool/bitmap.c \
+	contrib/ufstool/mkfs.c \
+	contrib/ufstool/check.c \
+	contrib/ufstool/check_suj.c \
+	tools/ufstool_nofuse.c
+
+$(BUILD_DIR)/ufstool: $(BUILD_DIR) $(UFSTOOL_SRCS)
+	gcc -O2 -fcommon -Wall -Wno-unused-result -Wno-format-truncation -Wno-stringop-truncation -Wno-pointer-sign \
+		-Icontrib/ufstool $(UFSTOOL_SRCS) -o $(BUILD_DIR)/ufstool
+
+ufstool: $(BUILD_DIR)/ufstool
+
 test-panoboot-host: $(BUILD_DIR) sim/test_panoboot_host.c $(PANOBOOT_HDRS)
 	gcc $(HOST_SAN_FLAGS) -O1 -Wall -Wextra -Werror \
 		-DPANOBOOT_HOST_TEST -DSPI_FLASH_HOST_MOCK -DPANOVNC_HOST_BOARD_HOOK \
@@ -311,6 +331,75 @@ test-m2-verilator: boot-rom $(BUILD_DIR)/flash_m2_sim.hex sim/verilator/soc_g2_s
 		sim/models/ddr2_model.v sim/models/m25p80_model.v \
 		sim/verilator/tb_soc_m2_boot.cpp
 	./obj_dir/m2_boot/Vsoc_g2_sim_top
+
+.PHONY: kernel userland ramdisk test-m3-kernel-verilator test-m3-shell-verilator
+kernel: $(BUILD_DIR)
+	$(MAKE) -f sys/riscv/conf/kernel.mk TOPDIR=$(CURDIR) KBUILD=$(CURDIR)/$(BUILD_DIR)/kernel RVPREFIX=$(RV_PREFIX)
+
+userland: $(BUILD_DIR)
+	$(MAKE) -f userland/userland.mk TOPDIR=$(CURDIR) UBUILD=$(CURDIR)/$(BUILD_DIR)/userland RVPREFIX=$(RV_PREFIX)
+
+$(BUILD_DIR)/ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool userland userland/ramdisk.manifest userland/etc/rc userland/etc/ttys userland/etc/passwd userland/etc/group userland/etc/profile
+	@mkdir -p $(BUILD_DIR)/rootfs/etc
+	cp userland/etc/rc userland/etc/ttys userland/etc/passwd userland/etc/group userland/etc/profile $(BUILD_DIR)/rootfs/etc/
+	rm -f $@
+	$(BUILD_DIR)/ufstool --new --size=1536 --manifest=userland/ramdisk.manifest $@ $(BUILD_DIR)/rootfs
+	$(BUILD_DIR)/ufstool --check $@
+
+ramdisk: $(BUILD_DIR)/ramdisk.fs
+
+$(BUILD_DIR)/flash_m3_shell.hex: kernel $(BUILD_DIR)/panoboot.ptfw $(BUILD_DIR)/mkspifs $(BUILD_DIR)/ramdisk.fs tools/pack_fw.py
+	$(RV_PREFIX)strip -s -o $(BUILD_DIR)/vmunix.strip $(BUILD_DIR)/vmunix.elf
+	@printf "timeout=0\nautoboot=1\nboot_source=spifs\nkernel=/boot/vmunix\nramdisk=/boot/ramdisk.fs\nbootargs=console=uart0 root=md0\nnet_mode=static\nip=192.0.2.20\n" > $(BUILD_DIR)/m3_shell_boot.cfg
+	./$(BUILD_DIR)/mkspifs -o $(BUILD_DIR)/m3_shell_spifs.bin \
+		--add /boot/boot.cfg=$(BUILD_DIR)/m3_shell_boot.cfg \
+		--add /boot/vmunix=$(BUILD_DIR)/vmunix.strip \
+		--add /boot/ramdisk.fs=$(BUILD_DIR)/ramdisk.fs
+	$(PYTHON) tools/pack_fw.py $(BUILD_DIR)/panoboot.bin -o $(BUILD_DIR)/panoboot_m3_shell_sim.ptfw \
+		--load-addr 0x40000000 --entry-addr 0x40000000 --g2 --max-slot 0x40000 \
+		--flash-hex $(BUILD_DIR)/flash_m3_shell.hex --spifs-bin $(BUILD_DIR)/m3_shell_spifs.bin
+
+test-m3-shell-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m3_shell.cpp
+	@mkdir -p obj_dir/m3_shell
+	$(VERILATOR) --cc --exe --build -j 4 -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/boot.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_m3_shell.hex"' \
+		$(HAZARD3_INC) --top-module soc_g2_sim_top -Mdir obj_dir/m3_shell \
+		sim/verilator/soc_g2_sim_top.v $(SOC_SRCS) $(DDR2_SRCS) \
+		sim/models/ddr2_model.v sim/models/m25p80_model.v \
+		sim/verilator/tb_soc_m3_shell.cpp
+	./obj_dir/m3_shell/Vsoc_g2_sim_top
+
+$(BUILD_DIR)/m3_smoke_ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool
+	$(BUILD_DIR)/ufstool --new --size=256 $@
+
+$(BUILD_DIR)/flash_m3_smoke.hex: kernel $(BUILD_DIR)/panoboot.ptfw $(BUILD_DIR)/mkspifs $(BUILD_DIR)/m3_smoke_ramdisk.fs tools/pack_fw.py
+	$(RV_PREFIX)strip -s -o $(BUILD_DIR)/vmunix_m3_sim.elf $(BUILD_DIR)/vmunix.elf
+	@printf "timeout=0\nautoboot=1\nboot_source=spifs\nkernel=/boot/vmunix\nramdisk=/boot/ramdisk.fs\nbootargs=console=uart0 root=md0\nnet_mode=static\nip=192.0.2.20\n" > $(BUILD_DIR)/m3_smoke_boot.cfg
+	./$(BUILD_DIR)/mkspifs -o $(BUILD_DIR)/m3_smoke_spifs.bin \
+		--add /boot/boot.cfg=$(BUILD_DIR)/m3_smoke_boot.cfg \
+		--add /boot/vmunix=$(BUILD_DIR)/vmunix_m3_sim.elf \
+		--add /boot/ramdisk.fs=$(BUILD_DIR)/m3_smoke_ramdisk.fs
+	$(PYTHON) tools/pack_fw.py $(BUILD_DIR)/panoboot.bin -o $(BUILD_DIR)/panoboot_m3_sim.ptfw \
+		--load-addr 0x40000000 --entry-addr 0x40000000 --g2 --max-slot 0x40000 \
+		--flash-hex $(BUILD_DIR)/flash_m3_smoke.hex --spifs-bin $(BUILD_DIR)/m3_smoke_spifs.bin
+
+test-m3-kernel-verilator: boot-rom $(BUILD_DIR)/flash_m3_smoke.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m3_kernel.cpp
+	@mkdir -p obj_dir/m3_kernel
+	$(VERILATOR) --cc --exe --build -j 4 -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/boot.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_m3_smoke.hex"' \
+		$(HAZARD3_INC) --top-module soc_g2_sim_top -Mdir obj_dir/m3_kernel \
+		sim/verilator/soc_g2_sim_top.v $(SOC_SRCS) $(DDR2_SRCS) \
+		sim/models/ddr2_model.v sim/models/m25p80_model.v \
+		sim/verilator/tb_soc_m3_kernel.cpp
+	./obj_dir/m3_kernel/Vsoc_g2_sim_top
 
 soc-g2-synth: boot-rom
 	$(YOSYS) -q -l $(BUILD_DIR)/g2_synth.log -p "\

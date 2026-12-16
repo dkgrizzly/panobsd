@@ -122,7 +122,7 @@ static char sccsid[] = "@(#)strtod.c	8.1 (Berkeley) 6/4/93";
  */
 #include <machine/endian.h>
 
-#if defined(i386) || defined(mips) && BYTE_ORDER == LITTLE_ENDIAN
+#if defined(i386) || (defined(mips) || defined(__riscv)) && BYTE_ORDER == LITTLE_ENDIAN
 #define IEEE_8087
 #else
 #define IEEE_MC68k

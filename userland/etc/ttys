@@ -1,0 +1,6 @@
+# name	getty				type	status		comments
+console	"/usr/libexec/getty"		vt100	on secure
+ttyp0	none				network
+ttyp1	none				network
+ttyp2	none				network
+ttyp3	none				network

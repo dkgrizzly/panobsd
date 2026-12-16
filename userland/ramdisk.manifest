@@ -1,0 +1,151 @@
+# PanoBSD Milestone 3 FFS root ramdisk manifest
+
+default
+owner 0
+group 0
+dirmode 0755
+filemode 0644
+
+dir /bin
+dir /sbin
+dir /usr
+dir /usr/bin
+dir /usr/libexec
+dir /etc
+dir /dev
+dir /tmp
+mode 01777
+dir /var
+dir /var/run
+dir /var/log
+
+file /sbin/init
+mode 0755
+file /sbin/reboot
+mode 0755
+file /usr/libexec/getty
+mode 0755
+file /bin/sh
+mode 0755
+file /bin/ls
+mode 0755
+file /bin/cat
+mode 0755
+file /bin/echo
+mode 0755
+file /bin/pwd
+mode 0755
+file /bin/mkdir
+mode 0755
+file /bin/rm
+mode 0755
+file /bin/cp
+mode 0755
+file /bin/mv
+mode 0755
+file /bin/sync
+mode 0755
+file /bin/sleep
+mode 0755
+file /bin/kill
+mode 0755
+file /bin/stty
+mode 0755
+file /usr/bin/uname
+mode 0755
+
+file /etc/rc
+mode 0755
+file /etc/ttys
+mode 0644
+file /etc/passwd
+mode 0644
+file /etc/group
+mode 0644
+file /etc/profile
+mode 0644
+
+cdev /dev/console
+mode 0600
+major 0
+minor 0
+
+cdev /dev/tty
+mode 0666
+major 1
+minor 0
+
+cdev /dev/mem
+mode 0640
+major 2
+minor 0
+
+cdev /dev/kmem
+mode 0640
+major 2
+minor 1
+
+cdev /dev/null
+mode 0666
+major 2
+minor 2
+
+cdev /dev/zero
+mode 0666
+major 2
+minor 12
+
+cdev /dev/uart0
+mode 0660
+major 17
+minor 0
+
+bdev /dev/md0a
+mode 0640
+major 0
+minor 0
+
+cdev /dev/rmd0a
+mode 0640
+major 9
+minor 0
+
+cdev /dev/ptyp0
+mode 0666
+major 5
+minor 0
+
+cdev /dev/ptyp1
+mode 0666
+major 5
+minor 1
+
+cdev /dev/ptyp2
+mode 0666
+major 5
+minor 2
+
+cdev /dev/ptyp3
+mode 0666
+major 5
+minor 3
+
+cdev /dev/ttyp0
+mode 0666
+major 4
+minor 0
+
+cdev /dev/ttyp1
+mode 0666
+major 4
+minor 1
+
+cdev /dev/ttyp2
+mode 0666
+major 4
+minor 2
+
+cdev /dev/ttyp3
+mode 0666
+major 4
+minor 3

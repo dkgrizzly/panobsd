@@ -53,6 +53,10 @@
 #define _JBLEN  83
 #endif
 
+#if defined(__riscv)
+#define _JBLEN  36
+#endif
+
 #if defined(sparc) || defined(__sparc__)
 #define _JBLEN  10
 #endif
