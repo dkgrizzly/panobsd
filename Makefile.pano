@@ -247,6 +247,7 @@ PANOBOOT_SRCS := \
 	boot/panoboot/spifs.c \
 	boot/panoboot/net_boot.c \
 	boot/panoboot/fb_console.c \
+	boot/panoboot/usb_kbd.c \
 	boot/panoboot/panoboot_main.c \
 	boot/third_party/littlefs/lfs.c \
 	boot/third_party/littlefs/lfs_util.c
@@ -299,6 +300,7 @@ test-panoboot-host: $(BUILD_DIR) sim/test_panoboot_host.c $(PANOBOOT_HDRS)
 		sim/test_panoboot_host.c \
 		boot/panoboot/libc_min.c boot/panoboot/elf_loader.c boot/panoboot/boot_cfg.c \
 		boot/panoboot/spi_flash.c boot/panoboot/spifs.c boot/panoboot/net_boot.c \
+		boot/panoboot/usb_kbd.c \
 		boot/third_party/littlefs/lfs.c boot/third_party/littlefs/lfs_util.c \
 		-o $(BUILD_DIR)/test_panoboot_host
 	$(HOST_SAN_ENV) ./$(BUILD_DIR)/test_panoboot_host

@@ -14,6 +14,7 @@
 #include "../boot/panoboot/spi_flash.h"
 #include "../boot/panoboot/spifs.h"
 #include "../boot/panoboot/net_boot.h"
+#include "../boot/panoboot/usb_kbd.h"
 
 int panovnc_host_is_g2(void) { return 1; }
 
@@ -436,12 +437,87 @@ static void test_net_and_tftp(void)
     printf("PASS: test_net_and_tftp\n");
 }
 
+static void test_usb_kbd(void)
+{
+    uint8_t last_keys[6];
+    uint8_t rpt[8];
+    char ch = 0;
+
+    usb_kbd_reset_state();
+    memset(last_keys, 0, sizeof(last_keys));
+
+    // Normal 'a' press + held repeat suppression
+    memset(rpt, 0, sizeof(rpt));
+    rpt[2] = 0x04u; // 'a'
+    usb_kbd_decode_boot_report(last_keys, rpt, sizeof(rpt));
+    usb_kbd_decode_boot_report(last_keys, rpt, sizeof(rpt));
+    assert(usb_kbd_getc_nb(&ch) == 1 && ch == 'a');
+    assert(usb_kbd_getc_nb(&ch) == 0);
+
+    // Release all
+    memset(rpt, 0, sizeof(rpt));
+    usb_kbd_decode_boot_report(last_keys, rpt, sizeof(rpt));
+    assert(usb_kbd_getc_nb(&ch) == 0);
+
+    // Shifted symbols: Shift+'1' -> '!', Shift+'a' -> 'A'
+    memset(rpt, 0, sizeof(rpt));
+    rpt[0] = 0x02u; // LSHIFT
+    rpt[2] = 0x1Eu; // '1'
+    rpt[3] = 0x04u; // 'a'
+    usb_kbd_decode_boot_report(last_keys, rpt, sizeof(rpt));
+    assert(usb_kbd_getc_nb(&ch) == 1 && ch == '!');
+    assert(usb_kbd_getc_nb(&ch) == 1 && ch == 'A');
+    assert(usb_kbd_getc_nb(&ch) == 0);
+
+    // Caps Lock toggle: 'b' -> 'B', Shift+'b' -> 'b', toggle off -> 'b'
+    memset(rpt, 0, sizeof(rpt));
+    rpt[2] = 0x39u; // Caps Lock
+    usb_kbd_decode_boot_report(last_keys, rpt, sizeof(rpt));
+    rpt[2] = 0x05u; // 'b'
+    usb_kbd_decode_boot_report(last_keys, rpt, sizeof(rpt));
+    assert(usb_kbd_getc_nb(&ch) == 1 && ch == 'B');
+
+    memset(last_keys, 0, sizeof(last_keys));
+    memset(rpt, 0, sizeof(rpt));
+    rpt[0] = 0x20u; // RSHIFT
+    rpt[2] = 0x05u;
+    usb_kbd_decode_boot_report(last_keys, rpt, sizeof(rpt));
+    assert(usb_kbd_getc_nb(&ch) == 1 && ch == 'b');
+
+    memset(rpt, 0, sizeof(rpt));
+    rpt[2] = 0x39u; // Caps Lock off
+    usb_kbd_decode_boot_report(last_keys, rpt, sizeof(rpt));
+    rpt[2] = 0x05u; // 'b'
+    usb_kbd_decode_boot_report(last_keys, rpt, sizeof(rpt));
+    assert(usb_kbd_getc_nb(&ch) == 1 && ch == 'b');
+
+    // Ctrl-C, Backspace, Keypad '5' & Enter, Enter
+    memset(rpt, 0, sizeof(rpt));
+    rpt[0] = 0x01u; rpt[2] = 0x06u; // Ctrl-C
+    usb_kbd_decode_boot_report(last_keys, rpt, sizeof(rpt));
+    memset(rpt, 0, sizeof(rpt));
+    rpt[2] = 0x2Au; // Backspace
+    rpt[3] = 0x5Du; // KP '5'
+    rpt[4] = 0x58u; // KP Enter
+    rpt[5] = 0x28u; // Enter
+    usb_kbd_decode_boot_report(last_keys, rpt, sizeof(rpt));
+    assert(usb_kbd_getc_nb(&ch) == 1 && ch == 0x03);
+    assert(usb_kbd_getc_nb(&ch) == 1 && ch == '\b');
+    assert(usb_kbd_getc_nb(&ch) == 1 && ch == '5');
+    assert(usb_kbd_getc_nb(&ch) == 1 && ch == '\r');
+    assert(usb_kbd_getc_nb(&ch) == 1 && ch == '\r');
+    assert(usb_kbd_getc_nb(&ch) == 0);
+
+    printf("PASS: test_usb_kbd\n");
+}
+
 int main(void)
 {
     test_boot_cfg();
     test_elf_loader();
     test_spifs_and_flash_prot();
     test_net_and_tftp();
+    test_usb_kbd();
     printf("ALL PANOBOOT HOST TESTS PASS\n");
     return 0;
 }

@@ -9,6 +9,7 @@
 #include "spifs.h"
 #include "net_boot.h"
 #include "fb_console.h"
+#include "usb_kbd.h"
 #include "../rom/panovnc_regs.h"
 
 static panoboot_cfg_t g_cfg;
@@ -37,6 +38,13 @@ static int uart_getc_nb(char *out)
         return 0;
     *out = (char)(REG_UART_DATA & 0xFFu);
     return 1;
+}
+
+static int console_getc_nb(char *out)
+{
+    if (uart_getc_nb(out))
+        return 1;
+    return usb_kbd_getc_nb(out);
 }
 
 void panoboot_putc(char c)
@@ -310,11 +318,12 @@ void panoboot_run_cmd(const char *line_in)
         pb_fmt_ipv4(net_boot_get_mask(), smask, sizeof(smask));
         pb_fmt_ipv4(net_boot_get_gw(), sgw, sizeof(sgw));
         pb_fmt_ipv4(g_cfg.tftp_server, stftp, sizeof(stftp));
-        panoboot_printf("PanoBoot M2 gw=%08x rdid=%06x spifs=%u/%u*%uB link=%d(%uM)\n"
+        panoboot_printf("PanoBoot M2 gw=%08x rdid=%06x spifs=%u/%u*%uB link=%d(%uM) kbd=%d\n"
                         "ip=%s mask=%s gw=%s src=%s kernel=%s\n"
                         "tftp=%s:%u bootargs=\"%s\"\n",
                         (unsigned)REG_GW_VERSION, (unsigned)spi_flash_rdid(),
                         (unsigned)used, (unsigned)tot, (unsigned)bsz, link, (unsigned)mbps,
+                        usb_kbd_count(),
                         sip, smask, sgw, g_cfg.boot_source, g_cfg.kernel,
                         stftp, (unsigned)g_cfg.tftp_port, g_cfg.bootargs);
     } else if (strcmp(argv[0], "ls") == 0) {
@@ -438,9 +447,11 @@ void panoboot_main(void)
     panoboot_printf("SPIFS mount=%d rdid=%06x\n", frc, (unsigned)spi_flash_rdid());
     load_config_from_spifs();
 
-    // Skip blocking 2.5s PHY wait when immediate SPIFS autoboot is requested (fast sim boot)
-    int wait_ms = (g_cfg.autoboot && g_cfg.timeout == 0u && strcmp(g_cfg.boot_source, "spifs") == 0)
-                  ? 0 : 2500;
+    // Skip blocking 2.5s PHY wait and USB init when immediate SPIFS autoboot is requested (fast sim boot)
+    int fast_autoboot = (g_cfg.autoboot && g_cfg.timeout == 0u && strcmp(g_cfg.boot_source, "spifs") == 0);
+    int wait_ms = fast_autoboot ? 0 : 2500;
+    if (!fast_autoboot)
+        usb_kbd_init();
     net_boot_init(g_mac, &g_cfg, wait_ms);
     net_boot_set_con_cb(net_con_handler, net_con_post_handler);
 
@@ -455,8 +466,9 @@ void panoboot_main(void)
             uint32_t t0 = net_boot_now_ms();
             while ((uint32_t)(net_boot_now_ms() - t0) < (g_cfg.timeout * 1000u)) {
                 net_boot_poll();
+                usb_kbd_poll();
                 char ch = 0;
-                if (uart_getc_nb(&ch)) {
+                if (console_getc_nb(&ch)) {
                     interrupted = 1;
                     panoboot_puts("\n");
                     break;
@@ -478,13 +490,15 @@ void panoboot_main(void)
         }
     }
 
+    usb_kbd_init();
     panoboot_puts("panoboot> ");
     char line[192];
     uint32_t lpos = 0u;
     for (;;) {
         net_boot_poll();
+        usb_kbd_poll();
         char ch = 0;
-        if (uart_getc_nb(&ch)) {
+        if (console_getc_nb(&ch)) {
             if (ch == '\r' || ch == '\n') {
                 panoboot_putc('\n');
                 line[lpos] = '\0';
@@ -500,6 +514,14 @@ void panoboot_main(void)
                 }
                 lpos = 0u;
                 panoboot_puts("panoboot> ");
+            } else if (ch == 0x03) {
+                panoboot_puts("^C\npanoboot> ");
+                lpos = 0u;
+            } else if (ch == 0x15) {
+                while (lpos > 0u) {
+                    lpos--;
+                    panoboot_puts("\b \b");
+                }
             } else if ((ch == '\b' || ch == 0x7Fu)) {
                 if (lpos > 0u) {
                     lpos--;
