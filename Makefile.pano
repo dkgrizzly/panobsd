@@ -476,6 +476,20 @@ test-m7-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2
 		sim/verilator/tb_soc_m7_audio_dualhead.cpp
 	./obj_dir/m7_audio_dualhead/Vsoc_g2_sim_top
 
+test-m9-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m9_crypto.cpp
+	@mkdir -p obj_dir/m9_crypto
+	$(VERILATOR) --cc --exe --build -j 4 -CFLAGS "-O2" -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/boot.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_m3_shell.hex"' \
+		$(HAZARD3_INC) --top-module soc_g2_sim_top -Mdir obj_dir/m9_crypto \
+		sim/verilator/soc_g2_sim_top.v $(SOC_SRCS) $(DDR2_SRCS) \
+		sim/models/ddr2_model.v sim/models/m25p80_model.v \
+		sim/verilator/tb_soc_m9_crypto.cpp
+	./obj_dir/m9_crypto/Vsoc_g2_sim_top
+
 $(BUILD_DIR)/m3_smoke_ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool
 	$(BUILD_DIR)/ufstool --new --size=256 $@
 
@@ -532,7 +546,7 @@ soc-g2-bit: soc-g2-synth
 	@ls -lh $(BUILD_DIR)/panovnc_g2_top.bit $(BUILD_DIR)/gateware_g2.bin $(BUILD_DIR)/panovnc_g2_top_jtag.bit
 	@grep -E "Timing errors:|0 errors" $(BUILD_DIR)/panovnc_g2_top.twr | head -n 5 || true
 
-.PHONY: x11 test-m8-host
+.PHONY: x11 test-m8-host test-m9-host test-m9-verilator
 x11: $(BUILD_DIR)
 	$(MAKE) -C $(CURDIR) -f x11/x11.mk TOPDIR=$(CURDIR) ROOTFS_FULL=$(CURDIR)/$(BUILD_DIR)/rootfs_full XBUILD=$(CURDIR)/$(BUILD_DIR)/x11 RVPREFIX=$(RV_PREFIX) x11-rv32
 
@@ -546,6 +560,39 @@ test-m8-host: $(BUILD_DIR) sim/test_m8_x11_host.c sim/test_m8_net_host.c
 		-o $(BUILD_DIR)/test_m8_net_host
 	$(HOST_SAN_ENV) ./$(BUILD_DIR)/test_m8_x11_host
 	$(HOST_SAN_ENV) ./$(BUILD_DIR)/test_m8_net_host
+
+M9_HOST_MBED_SRCS := \
+	$(patsubst %,contrib/mbedtls/library/%, \
+		asn1parse.c asn1write.c base64.c bignum.c bignum_core.c \
+		bignum_mod.c bignum_mod_raw.c block_cipher.c chachapoly.c \
+		cipher.c cipher_wrap.c constant_time.c ecdh.c ecdsa.c \
+		ecp.c ecp_curves.c ecp_curves_new.c error.c hkdf.c \
+		md.c oid.c pem.c pk.c pk_ecc.c pk_wrap.c pkcs12.c \
+		pkparse.c platform.c platform_util.c poly1305.c \
+		psa_crypto.c psa_crypto_aead.c psa_crypto_cipher.c \
+		psa_crypto_client.c psa_crypto_driver_wrappers_no_static.c \
+		psa_crypto_ecp.c psa_crypto_ffdh.c psa_crypto_hash.c \
+		psa_crypto_mac.c psa_crypto_pake.c psa_crypto_rsa.c \
+		psa_crypto_slot_management.c psa_util.c rsa.c \
+		rsa_alt_helpers.c sha1.c sha256.c sha512.c \
+		ssl_ciphersuites.c ssl_client.c ssl_msg.c \
+		ssl_tls.c ssl_tls12_client.c ssl_tls12_server.c \
+		ssl_tls13_client.c ssl_tls13_generic.c ssl_tls13_keys.c \
+		ssl_tls13_server.c x509.c x509_crt.c) \
+	lib/libmbedtls/panobsd_platform.c \
+	lib/libmbedtls/panobsd_hw_alt.c
+
+test-m9-host: $(BUILD_DIR) sim/test_m9_crypto_host.c $(M9_HOST_MBED_SRCS) lib/libssl_shim/bn_shim.c lib/libssl_shim/ssl_shim.c
+	gcc -std=gnu99 -O1 -pthread $(HOST_SAN_FLAGS) \
+		-DMBEDTLS_CONFIG_FILE='"panobsd_mbedtls_config.h"' \
+		-DMBEDTLS_PSA_CRYPTO_CONFIG_FILE='"panobsd_psa_crypto_config.h"' \
+		-Ilib/libmbedtls -Icontrib/mbedtls/include -Icontrib/mbedtls/library \
+		-Ilib/libssl_shim/include \
+		-Wall -Wno-unused-function -Wno-unused-variable -Wno-sign-compare \
+		sim/test_m9_crypto_host.c $(M9_HOST_MBED_SRCS) \
+		lib/libssl_shim/bn_shim.c lib/libssl_shim/ssl_shim.c \
+		-o $(BUILD_DIR)/test_m9_crypto_host
+	$(HOST_SAN_ENV) ./$(BUILD_DIR)/test_m9_crypto_host
 
 gateware-g2: soc-g2-bit
 

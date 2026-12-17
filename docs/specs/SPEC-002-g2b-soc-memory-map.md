@@ -11,7 +11,7 @@
 | `0x1000_4000 – 0x1000_4FFF` | `4 KB` | Audio I2S DMA Engine | `WM8750` stereo 16/24-bit I2S TX/RX + DDR2 DMA ring (`ARB_AUD` priority: `VID0 > VID1 > AUD > BLIT > DC > IC`) |
 | `0x1000_5000 – 0x1000_5FFF` | `4 KB` | Ethernet MAC + MDIO | `10/100/1000 Mbps` GMII/MII MAC (`Marvell 88E1119R`) |
 | `0x1000_6000 – 0x1000_7FFF` | `8 KB` | Display, 2D Blitter & HW Cursor | Dual `CH7301C` scanout (`DVI0`/`DVI1`), `FillRect`/`CopyRect`, `64x64` ARGB cursor |
-| `0x1000_8000 – 0x1000_8FFF` | `4 KB` | Crypto Accelerator | AES-GCM (`CRYPTO_CAP` advertises optional AES decrypt / ChaCha20 enabled for M7) |
+| `0x1000_8000 – 0x1000_8FFF` | `4 KB` | Crypto Accelerator | `crypto0` (`/dev/crypto`, major `23`, `PTCR` `0x50544352`): AES-128/256, AES-GCM, GHASH, ChaCha20, RNG for Mbed TLS offload |
 | `0x2000_0000 – 0x2007_FFFF` | `512 KB` | ULPI USB Host | `SMSC USB3300` ULPI + `USB2514` hub |
 | `0x3000_0000 – 0x3000_3FFF` | `16 KB` | Scratchpad SRAM | Zero-wait kernel fast stack / hot buffers |
 | `0x4000_0000 – 0x47FF_FFFF` | `128 MB` | DDR2 (Cached) | Dual-Bank A+B DDR2 via `I$` and `D$` |

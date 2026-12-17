@@ -173,6 +173,14 @@ cdev_decl(ums);
 #include "aud.h"
 #define audioctl audioctl
 cdev_decl(aud);
+#include "crypto.h"
+cdev_decl(crypto);
+
+#define cdev_crypto_init(c,n) { \
+    dev_init(c,n,open), dev_init(c,n,close), dev_init(c,n,read), \
+    dev_init(c,n,write), dev_init(c,n,ioctl), (dev_type_stop((*))) nullop, \
+    (dev_type_reset((*))) nullop, 0, seltrue, \
+    (dev_type_map((*))) enodev, 0 }
 
 #define cdev_aud_init(c,n) { \
     dev_init(c,n,open), dev_init(c,n,close), dev_init(c,n,read), \
@@ -215,6 +223,7 @@ struct cdevsw cdevsw[] = {
     cdev_hid_init(NULPI, ukbd),     /* 20: /dev/ukbd0 USB HID keyboard */
     cdev_hid_init(NULPI, ums),      /* 21: /dev/ums0 USB HID mouse */
     cdev_aud_init(NAUD, aud),       /* 22: /dev/dsp & /dev/mixer audio */
+    cdev_crypto_init(NCRYPTO, crypto), /* 23: /dev/crypto hw crypto */
 };
 
 int nchrdev = sizeof(cdevsw) / sizeof(cdevsw[0]);
@@ -233,11 +242,11 @@ iszerodev(dev_t dev)
     return major(dev) == 2 && minor(dev) == 12;
 }
 
-#define MAXDEV 23
+#define MAXDEV 24
 static int chrtoblktbl[MAXDEV] = {
     NODEV, NODEV, NODEV, NODEV, NODEV, NODEV, NODEV, NODEV,
     NODEV, 0,     2,     NODEV, NODEV, NODEV, NODEV, NODEV,
-    NODEV, NODEV, NODEV, NODEV, NODEV, NODEV, NODEV,
+    NODEV, NODEV, NODEV, NODEV, NODEV, NODEV, NODEV, NODEV,
 };
 
 dev_t

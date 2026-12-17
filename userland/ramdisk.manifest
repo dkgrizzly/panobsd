@@ -103,6 +103,8 @@ file /usr/bin/fbtest
 mode 0755
 file /usr/bin/audtest
 mode 0755
+file /usr/bin/cryptotest
+mode 0755
 file /usr/bin/mixer
 mode 0755
 file /usr/bin/fbhead
@@ -396,3 +398,8 @@ cdev /dev/mixer
 mode 0666
 major 22
 minor 1
+
+cdev /dev/crypto
+mode 0666
+major 23
+minor 0

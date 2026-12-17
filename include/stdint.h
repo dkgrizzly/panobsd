@@ -46,4 +46,23 @@
 #define UINT64_MAX  18446744073709551615ULL
 #endif
 
+#ifndef SIZE_MAX
+#define SIZE_MAX    UINT32_MAX
+#endif
+
+typedef u_intmax_t  uintmax_t;
+
+#ifndef INT8_C
+#define INT8_C(c)   c
+#define UINT8_C(c)  c
+#define INT16_C(c)  c
+#define UINT16_C(c) c
+#define INT32_C(c)  c
+#define UINT32_C(c) c ## U
+#define INT64_C(c)  c ## LL
+#define UINT64_C(c) c ## ULL
+#define INTMAX_C(c)  INT64_C(c)
+#define UINTMAX_C(c) UINT64_C(c)
+#endif
+
 #endif /* _STDINT_H_ */

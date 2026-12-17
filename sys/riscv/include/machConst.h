@@ -82,6 +82,7 @@
 #define PANO_AUD_I2S_BASE       0xB0004000u
 #define PANO_ETH_BASE           0xB0005000u
 #define PANO_VID_BASE           0xB0006000u
+#define PANO_CRYPTO_BASE        0xB0008000u
 #define PANO_ULPI_BASE          0xB2000000u
 #define PANO_ULPI_BRIDGE_BASE   0xB2040000u
 
@@ -287,6 +288,47 @@
 #define PANO_CACHE_FLUSH_I      (1u << 0)
 #define PANO_CACHE_FLUSH_D      (1u << 1)
 #define PANO_SOFT_RESET_MAGIC   0x52535401u
+
+/*
+ * Hardware Crypto Accelerator (KSEG1, 0x1000_8000 physical)
+ */
+#define PANO_CRYPTO_ID          (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x000u))
+#define PANO_CRYPTO_CAP         (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x004u))
+#define PANO_CRYPTO_ID_MAGIC    0x50544352u /* "PTCR" */
+
+#define PANO_CRYPTO_AES_CTRL    (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x010u))
+#define PANO_CRYPTO_AES_STAT    (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x014u))
+#define PANO_CRYPTO_AES_KEY(i)  (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x020u + ((unsigned)(i) << 2)))
+#define PANO_CRYPTO_AES_BLK(i)  (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x040u + ((unsigned)(i) << 2)))
+#define PANO_CRYPTO_AES_RES(i)  (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x050u + ((unsigned)(i) << 2)))
+
+#define PANO_CRYPTO_AES_INIT    (1u << 0)
+#define PANO_CRYPTO_AES_NEXT    (1u << 1)
+#define PANO_CRYPTO_AES_ENC     (1u << 2)
+#define PANO_CRYPTO_AES_KEY256  (1u << 3)
+#define PANO_CRYPTO_STAT_READY  (1u << 0)
+#define PANO_CRYPTO_STAT_VALID  (1u << 1)
+
+#define PANO_CRYPTO_GHASH_CTRL  (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x080u))
+#define PANO_CRYPTO_GHASH_STAT  (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x084u))
+#define PANO_CRYPTO_GHASH_H(i)  (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x090u + ((unsigned)(i) << 2)))
+#define PANO_CRYPTO_GHASH_X(i)  (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x0A0u + ((unsigned)(i) << 2)))
+#define PANO_CRYPTO_GHASH_Y(i)  (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x0B0u + ((unsigned)(i) << 2)))
+
+#define PANO_CRYPTO_GHASH_CLEAR (1u << 0)
+#define PANO_CRYPTO_GHASH_NEXT  (1u << 1)
+#define PANO_CRYPTO_GHASH_LOAD  (1u << 2)
+
+#define PANO_CRYPTO_CC_CTRL     (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x100u))
+#define PANO_CRYPTO_CC_STAT     (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x104u))
+#define PANO_CRYPTO_CC_KEY(i)   (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x110u + ((unsigned)(i) << 2)))
+#define PANO_CRYPTO_CC_IV(i)    (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x130u + ((unsigned)(i) << 2)))
+#define PANO_CRYPTO_CC_CTR      (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x13Cu))
+#define PANO_CRYPTO_CC_OUT(i)   (*(volatile unsigned *)(PANO_CRYPTO_BASE + 0x140u + ((unsigned)(i) << 2)))
+
+#define PANO_CRYPTO_CC_INIT     (1u << 0)
+#define PANO_CRYPTO_CC_NEXT     (1u << 1)
+#define PANO_CRYPTO_CC_ROUNDS(r) (((unsigned)(r) & 0x1Fu) << 3)
 
 /*
  * Hazard3 Custom M-Mode TLB CSRs (SPEC-001)

@@ -103,6 +103,7 @@ PROTECTED_BINS = {
     "/sbin/umount",
     "/usr/bin/bootargs",
     "/usr/bin/audtest",
+    "/usr/bin/cryptotest",
     "/usr/bin/fbhead",
     "/usr/bin/fbtest",
     "/usr/bin/mixer",
@@ -491,6 +492,76 @@ def build_all_libs() -> None:
     except Exception as exc:
         print(f"Note: optional libarchive skipped: {exc}")
 
+    # 16. libmbedtls, libcrypto, libssl (Mbed TLS 3.6.3 + /dev/crypto HW ALT + OpenSSL shims)
+    lmbed_cfg_dir = ROOT / "lib" / "libmbedtls"
+    lmbed_dir = ROOT / "contrib" / "mbedtls"
+    lmbed_inc = lmbed_dir / "include"
+    lmbed_lib = lmbed_dir / "library"
+    lssl_dir = ROOT / "lib" / "libssl_shim"
+
+    mbed_hdrs: List[Tuple[Path, str]] = []
+    for hp in sorted((lmbed_inc / "mbedtls").glob("*.h")):
+        if hp.name != "mbedtls_config.h":
+            mbed_hdrs.append((hp, f"mbedtls/{hp.name}"))
+    mbed_hdrs.append((lmbed_cfg_dir / "panobsd_mbedtls_config.h", "mbedtls/mbedtls_config.h"))
+    for hp in sorted((lmbed_inc / "psa").glob("*.h")):
+        if hp.name != "crypto_config.h":
+            mbed_hdrs.append((hp, f"psa/{hp.name}"))
+    mbed_hdrs.append((lmbed_cfg_dir / "panobsd_psa_crypto_config.h", "psa/crypto_config.h"))
+    for alt_h in ("aes_alt.h", "gcm_alt.h", "chacha20_alt.h"):
+        mbed_hdrs.append((lmbed_cfg_dir / alt_h, alt_h))
+        mbed_hdrs.append((lmbed_cfg_dir / alt_h, f"mbedtls/{alt_h}"))
+
+    mbed_src_names = [
+        "asn1parse.c", "asn1write.c", "base64.c", "bignum.c", "bignum_core.c",
+        "bignum_mod.c", "bignum_mod_raw.c", "block_cipher.c", "chachapoly.c",
+        "cipher.c", "cipher_wrap.c", "constant_time.c", "ecdh.c", "ecdsa.c",
+        "ecp.c", "ecp_curves.c", "ecp_curves_new.c", "error.c", "hkdf.c",
+        "md.c", "oid.c", "pem.c", "pk.c", "pk_ecc.c", "pk_wrap.c", "pkcs12.c",
+        "pkparse.c", "platform.c", "platform_util.c", "poly1305.c",
+        "psa_crypto.c", "psa_crypto_aead.c", "psa_crypto_cipher.c",
+        "psa_crypto_client.c", "psa_crypto_driver_wrappers_no_static.c",
+        "psa_crypto_ecp.c", "psa_crypto_ffdh.c", "psa_crypto_hash.c",
+        "psa_crypto_mac.c", "psa_crypto_pake.c", "psa_crypto_rsa.c",
+        "psa_crypto_slot_management.c", "psa_util.c", "rsa.c",
+        "rsa_alt_helpers.c", "sha1.c", "sha256.c", "sha512.c",
+        "ssl_ciphersuites.c", "ssl_client.c", "ssl_msg.c",
+        "ssl_tls.c", "ssl_tls12_client.c", "ssl_tls12_server.c",
+        "ssl_tls13_client.c", "ssl_tls13_generic.c", "ssl_tls13_keys.c",
+        "ssl_tls13_server.c", "x509.c", "x509_crt.c",
+    ]
+    mbed_srcs = [lmbed_lib / s for s in mbed_src_names if (lmbed_lib / s).exists()]
+    mbed_srcs.extend([lmbed_cfg_dir / "panobsd_platform.c", lmbed_cfg_dir / "panobsd_hw_alt.c"])
+    build_static_lib(
+        "mbedtls",
+        mbed_srcs,
+        [
+            "-std=gnu99",
+            "-DPANOBSD_DEV_CRYPTO",
+            f"-I{lmbed_cfg_dir}",
+            f"-I{lmbed_inc}",
+            f"-I{lmbed_lib}",
+            "-Wno-sign-compare",
+            "-Wno-unused-function",
+            "-Wno-unused-variable",
+            "-Wno-maybe-uninitialized",
+        ],
+        headers=mbed_hdrs,
+    )
+
+    ssl_hdrs = [(hp, f"openssl/{hp.name}") for hp in sorted((lssl_dir / "include" / "openssl").glob("*.h"))]
+    build_static_lib(
+        "crypto",
+        [lssl_dir / "bn_shim.c"],
+        ["-std=gnu99", f"-I{lssl_dir / 'include'}", f"-I{lmbed_cfg_dir}"],
+        headers=ssl_hdrs,
+    )
+    build_static_lib(
+        "ssl",
+        [lssl_dir / "ssl_shim.c"],
+        ["-std=gnu99", f"-I{lssl_dir / 'include'}", f"-I{lmbed_cfg_dir}"],
+    )
+
 
 def eval_mk_cond(expr: str) -> bool:
     s = re.sub(r"\s+", " ", expr.strip())
@@ -843,6 +914,10 @@ def build_one_prog(cat: str, sd: str, src_dir: Path) -> Tuple[str, bool, str, Li
                 continue
             else:
                 norm_ldadd.append(x)
+        if "-lssl" in norm_ldadd and "-lcrypto" not in norm_ldadd:
+            norm_ldadd.append("-lcrypto")
+        if ("-lssl" in norm_ldadd or "-lcrypto" in norm_ldadd) and "-lmbedtls" not in norm_ldadd:
+            norm_ldadd.append("-lmbedtls")
         ldadd = norm_ldadd
 
         raw_srcs = expand_vars(vm.get("SRCS", []), vm, src_dir)
@@ -923,7 +998,7 @@ def seed_rootfs_full() -> None:
 
     for rel in [
         "bin", "sbin", "usr/bin", "usr/sbin", "usr/libexec", "usr/games",
-        "usr/share/misc", "etc", "etc/defaults", "etc/rc.d", "dev",
+        "usr/share/misc", "etc", "etc/defaults", "etc/rc.d", "etc/ssl", "dev",
         "var/run", "var/log", "mnt", "home",
     ]:
         (ROOTFS_FULL / rel).mkdir(parents=True, exist_ok=True)

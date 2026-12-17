@@ -1,4 +1,4 @@
-# PanoBSD Development Milestones (M0–M10)
+# PanoBSD Development Milestones (M0–M11)
 
 PanoBSD targets the **Panologic G2 Rev B** (`XC6SLX150-2FGG484`, `50 MHz` SoC, `128 MB` DDR2) first, keeping all hardware build, license, and privacy gates active from **M0** onward.
 
@@ -19,8 +19,9 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 | **M6** | USB Mass Storage (`sd0`) over ULPI Host & Persistent 4.4BSD FFS Root Filesystem | `SPEC-003` | Complete |
 | **M7** | Audio (`/dev/dsp` via WM8750 + Audio RTL), Dual-Head CH7301C (`DVI1`) & Performance Polish | `SPEC-002`, `SPEC-004` | Complete |
 | **M8** | X11 (`Xfbdev` over `/dev/fb0` + `ukbd0`/`ums0`, XRandR, XFS v2/`xfs`, `xauth`/DES, XDMCP/`xdm`, `RENDER`/`XKB`, `twm` & `xterm`) | `SPEC-004` | Complete |
-| **M9** | mbedTLS & `/dev/crypto` Hardware Crypto Offload (AES/GHASH/ChaCha20 + OpenSSL Shims for `dc` & `ftp`) | `SPEC-002` | Planned |
-| **M10** | `panobsd-ports` Cross-Build & `opkg` Package Ecosystem (`~/panologic/panobsd-ports`) | `SPEC-003` | Planned |
+| **M9** | mbedTLS & `/dev/crypto` Hardware Crypto Offload (AES/GHASH/ChaCha20 + OpenSSL Shims for `dc` & `ftp`) | `SPEC-002` | Complete |
+| **M10** | USB 2.0 High-Speed (480 Mbps) ULPI Host & Kernel Driver (`PING`/`NYET`, USB2514 `SPLIT`) | `SPEC-002`, `SPEC-003` | Planned |
+| **M11** | `panobsd-ports` Cross-Build & `opkg` Package Ecosystem (`~/panologic/panobsd-ports`) | `SPEC-003` | Planned |
 
 ---
 
@@ -77,7 +78,13 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 - **Verified**: `make -f Makefile.pano test-m8-host` passes cleanly under ASan+UBSan+LSan (`PASS: test_m8_x11_host (primitives + WM reparent + XRandR 800x600->1024x768)` and `PASS: test_m8_net_host` covering DES/`libXau`, `MIT-MAGIC-COOKIE-1`, `XDM-AUTHORIZATION-1` anti-replay, `xhost`, live `xfs` + XFS v2 `6x13`, live `xdm` XDMCP handshake, `BIG-REQUESTS`, `RENDER`, and `XKEYBOARD`); `make -f Makefile.pano x11 usb-root-full` builds stripped RV32 binaries into `/usr/X11R6/bin/` (`Xfbdev` `105 KB`, `xdm` `121 KB`, `xclock` `81 KB`, `twm` `73 KB`, `xterm` `73 KB`, `xrandr` `69 KB`, `xsetroot` `69 KB`, `xhost` `69 KB`, `xset` `69 KB`, `xauth` `57 KB`, `xfs` `53 KB`, `xinit` `41 KB`) and `build/panobsd_usb.img` (`385 MiB`, `381` files, `0.0%` fragmentation) with `check-licenses` and `check-privacy` clean.
 
 ### M9 — mbedTLS & `/dev/crypto` Hardware Crypto Offload
-- **Deliverables**: Kernel `/dev/crypto` driver exposing `rtl/crypto/crypto_accel.v` (`CRYPTO_BASE`: AES, GHASH, ChaCha20) safely to U-mode processes, `libmbedtls.a` with hardware ALT offload shims, and OpenSSL compatibility shims unblocking `dc` (`BIGNUM`) and `ftp` HTTPS.
+- **Deliverables**: Kernel `/dev/crypto` driver (`sys/riscv/dev/crypto_pano.c`, cdev major `23`) exposing `rtl/crypto/crypto_accel.v` (`0xB000_8000`, `PTCR` ID `0x50544352`: AES-128/256 ECB, AES-GCM, GHASH, ChaCha20, RNG) safely to U-mode processes; vendored Mbed TLS 3.6.3 (`libmbedtls.a`) with hardware ALT offload (`panobsd_hw_alt.c`, `panobsd_platform.c`) and automatic SW fallback; OpenSSL compatibility shims (`libcrypto.a`, `libssl.a`, `<openssl/{bn,err,ssl,x509v3}.h>`) unblocking `usr.bin/dc` (`BIGNUM`) and `usr.bin/ftp` HTTPS; `/usr/bin/cryptotest`.
+- **Exit Gate**: Host ASan+UBSan+LSan crypto, `BN_*`, and live TLS loopback handshake tests pass; full-SoC Verilator `/dev/crypto` test passes; `dc` and `ftp` cross-compile cleanly into `panobsd_usb.img`.
+- **Verified**: `make -f Makefile.pano test-m9-host` passes cleanly under ASan+UBSan+LSan (`HOST M9 CRYPTO+BN+TLS PASS`: AES-128/256 ECB & GCM, tag tamper rejection, ChaCha20, PSA RNG, stack/heap `BN_*` arithmetic/exp/dec formatting, and live `socketpair` TLS 1.3 handshake with X.509 SAN & CN extraction); `make -f Makefile.pano test-m9-verilator` (`VERILATOR M9 CRYPTO PASS`, `crypto0 at 0xb0008000 (PTCR caps=0xf)`, `/usr/bin/cryptotest` `M9_CRYPTO_PASS`); `userland-full usb-root-full` builds stripped RV32 `/usr/bin/dc` and `/usr/bin/ftp`.
 
-### M10 — `panobsd-ports` Cross-Build & `opkg` Package Ecosystem
+### M10 — USB 2.0 High-Speed (480 Mbps) ULPI Host & Kernel Driver
+- **Deliverables**: Extend `rtl/usb/ulpi_usb_host.v` for SMSC USB3300 High-Speed (`480 Mbps`) alongside backward-compatible Full/Low-Speed mode: 512-byte BRAM TX/RX packet buffers, HS Chirp K/J reset handshake, 125 µs microframe SOFs, `PING`/`NYET` bulk-OUT flow control, and `SSPLIT`/`CSPLIT` USB2514 hub Transaction Translator split transactions for downstream FS/LS HID devices; extend `sys/riscv/dev/{usb_ulpi_pano.c,sd_usb_pano.c}` for HS enumeration, 512-byte `sd0` bulk transfers, and FS/LS split scheduling.
+- **Exit Gate**: Verilator HS Chirp + 512-byte bulk + `PING`/`NYET` + `SSPLIT`/`CSPLIT` verification passes and live G2B hardware validates concurrent HS USB flash storage (`sd0`) and FS/LS keyboard/mouse behind USB2514.
+
+### M11 — `panobsd-ports` Cross-Build & `opkg` Package Ecosystem
 - **Deliverables**: Cross-compilation and `opkg` packaging support in `~/panologic/panobsd-ports` for PanoBSD RV32 `ilp32` (`sysroot` headers/libraries, `bmake` / `pkg` integration, verified third-party packages installable via `opkg`).

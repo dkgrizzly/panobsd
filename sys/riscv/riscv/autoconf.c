@@ -61,6 +61,7 @@ configure(void)
     md_pano_attach(0);
     fb_pano_attach(0);
     audio_pano_attach(0);
+    crypto_pano_attach(0);
     ulpi_pano_attach(0);
     sd_pano_attach(0);
     loopattach(1);

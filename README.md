@@ -15,8 +15,9 @@
 | **M6** | USB Mass Storage (`sd0`) & Persistent 4.4BSD FFS Root Filesystem | Complete (Sim & Hardware Verified) |
 | **M7** | Audio (`/dev/dsp`), Dual-Head CH7301C (`DVI1`) & Performance Polish | Complete (Sim Verified) |
 | **M8** | X11 (`Xfbdev`, XRandR, XFS, `xauth`/DES, XDMCP/`xdm`, `RENDER`, `twm` & `xterm`) | Complete (Sim Verified) |
-| **M9** | mbedTLS & `/dev/crypto` Hardware Crypto Offload (`dc` & `ftp` HTTPS) | Planned |
-| **M10** | `panobsd-ports` Cross-Build & `opkg` Package Ecosystem | Planned |
+| **M9** | mbedTLS & `/dev/crypto` Hardware Crypto Offload (`dc` & `ftp` HTTPS) | Complete (Sim Verified) |
+| **M10** | USB 2.0 High-Speed (480 Mbps) ULPI Host & Kernel Driver (`PING`/`NYET`, USB2514 `SPLIT`) | Planned |
+| **M11** | `panobsd-ports` Cross-Build & `opkg` Package Ecosystem | Planned |
 
 See [docs/milestones.md](docs/milestones.md) for milestone details.
 
@@ -28,6 +29,7 @@ See [docs/milestones.md](docs/milestones.md) for milestone details.
 - **Two-Stage Boot & Storage**: The 16 KB Boot ROM calibrates 128 MB DDR2 and loads `panoboot`. SPI flash holds boot settings, the kernel ELF, and an initial `md0` ramdisk, while USB mass storage (`sd0`) and NFS provide full 4.4BSD FFS and network filesystems.
 - **Consoles**: Interactive access uses the debug UART, a disconnectable blitter-accelerated DVI/VGA VT100 framebuffer console with USB HID keyboard and mouse, and `telnetd` over Ethernet.
 - **Networking & Graphics**: Gigabit Ethernet runs the 4.4BSD TCP/IPv4 stack, `dhclient`, and the NFS client. A memory-mappable `/dev/fb0` device with 2D blitter and hardware cursor ioctls prepares the system for X11.
+- **Hardware Crypto & TLS**: Kernel `/dev/crypto` offloads AES, GCM, GHASH, and ChaCha20 to hardware for Mbed TLS 3.6.3 and OpenSSL compatibility shims used by `dc` and `ftp` HTTPS.
 
 ---
 
@@ -40,8 +42,8 @@ make -f Makefile.pano check-tools check-licenses check-privacy rv32-check
 # 2. Build kernel, userland, ramdisk & bootable USB FFS image
 make -f Makefile.pano boot-rom panoboot kernel userland ramdisk usb-root
 
-# 3. Run M0–M8 RTL, MMU, Bootloader, BSD Kernel, X11 & tool tests
-make -f Makefile.pano test-panoboot-host test-m1-mmu test-m1-verilator test-m2-verilator test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator test-m8-host test-smoke-g2 test-caches test-periph test-ddr2 test-panoflash
+# 3. Run M0–M9 RTL, MMU, Bootloader, BSD Kernel, Audio, X11, Crypto & tool tests
+make -f Makefile.pano test-panoboot-host test-m1-mmu test-m1-verilator test-m2-verilator test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator test-m7-audio test-m7-verilator test-m8-host test-m9-host test-m9-verilator test-smoke-g2 test-caches test-periph test-ddr2 test-panoflash
 
 # 4. Build G2 Rev B gateware (Yosys + Xilinx ISE 14.7)
 make -f Makefile.pano gateware-g2

@@ -52,7 +52,7 @@ $(SYSROOT)/.headers_stamp:
 	@for f in errno.h fcntl.h syslog.h termios.h; do \
 		ln -sfn sys/$$f $(SYSROOT)/usr/include/$$f; \
 	done
-	@for f in float.h stdarg.h soundcard.h; do \
+	@for f in float.h stdarg.h soundcard.h cryptoio.h; do \
 		ln -sfn machine/$$f $(SYSROOT)/usr/include/$$f; \
 	done
 	@touch $@
@@ -389,6 +389,7 @@ $(eval $(call PROG_RULE,bin/stty,bin/stty/stty.c bin/stty/cchar.c bin/stty/gfmt.
 $(eval $(call PROG_RULE,usr/bin/uname,usr.bin/uname/uname.c))
 $(eval $(call PROG_RULE,usr/bin/fbtest,userland/fbtest.c))
 $(eval $(call PROG_RULE,usr/bin/audtest,userland/audtest.c))
+$(eval $(call PROG_RULE,usr/bin/cryptotest,userland/cryptotest.c))
 $(eval $(call PROG_RULE,usr/bin/mixer,userland/mixer.c))
 $(eval $(call PROG_RULE,usr/bin/fbhead,userland/fbhead.c))
 $(eval $(call PROG_RULE,sbin/reboot,sbin/reboot/reboot.c))
@@ -502,6 +503,7 @@ USERLAND_BINS := \
 	$(ROOTFS)/usr/bin/uname \
 	$(ROOTFS)/usr/bin/fbtest \
 	$(ROOTFS)/usr/bin/audtest \
+	$(ROOTFS)/usr/bin/cryptotest \
 	$(ROOTFS)/usr/bin/mixer \
 	$(ROOTFS)/usr/bin/fbhead \
 	$(ROOTFS)/sbin/reboot \
