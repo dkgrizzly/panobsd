@@ -94,7 +94,7 @@ static char sccsid[] = "@(#)mount_nfs.c	8.11 (Berkeley) 5/4/95";
 #define ALTF_NFSV3	0x20
 #define ALTF_RDIRPLUS	0x40
 #define	ALTF_MNTUDP	0x80
-#define ALTF_RESVPORT	0x100
+#define ALTF_NORESVPORT	0x100
 #define ALTF_SEQPACKET	0x200
 #define ALTF_NQNFS	0x400
 #define ALTF_SOFT	0x800
@@ -114,7 +114,7 @@ struct mntopt mopts[] = {
 	{ "nfsv3", 0, ALTF_NFSV3, 1 },
 	{ "rdirplus", 0, ALTF_RDIRPLUS, 1 },
 	{ "mntudp", 0, ALTF_MNTUDP, 1 },
-	{ "resvport", 0, ALTF_RESVPORT, 1 },
+	{ "resvport", 1, ALTF_NORESVPORT, 1 },
 #ifdef ISO
 	{ "seqpacket", 0, ALTF_SEQPACKET, 1 },
 #endif
@@ -132,7 +132,7 @@ struct nfs_args nfsdefargs = {
 	0,
 	(u_char *)0,
 	0,
-	0,
+	NFSMNT_RESVPORT,
 	NFS_WSIZE,
 	NFS_RSIZE,
 	NFS_READDIRSIZE,
@@ -282,6 +282,8 @@ main(argc, argv)
 			break;
 #endif
 		case 'o':
+			if ((nfsargsp->flags & NFSMNT_RESVPORT) == 0)
+				altflags |= ALTF_NORESVPORT;
 			getmntopts(optarg, mopts, &mntflags, &altflags);
 			if(altflags & ALTF_BG)
 				opflags |= BGRND;
@@ -301,7 +303,9 @@ main(argc, argv)
 				nfsargsp->flags |= NFSMNT_RDIRPLUS;
 			if(altflags & ALTF_MNTUDP)
 				mnttcp_ok = 0;
-			if(altflags & ALTF_RESVPORT)
+			if (altflags & ALTF_NORESVPORT)
+				nfsargsp->flags &= ~NFSMNT_RESVPORT;
+			else
 				nfsargsp->flags |= NFSMNT_RESVPORT;
 #ifdef ISO
 			if(altflags & ALTF_SEQPACKET)
