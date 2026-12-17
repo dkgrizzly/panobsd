@@ -375,6 +375,7 @@ endef
 
 $(eval $(call PROG_RULE,bin/ls,bin/ls/ls.c bin/ls/cmp.c bin/ls/print.c bin/ls/stat_flags.c bin/ls/util.c))
 $(eval $(call PROG_RULE,bin/cat,bin/cat/cat.c))
+$(eval $(call PROG_RULE,bin/dd,bin/dd/args.c bin/dd/conv.c bin/dd/conv_tab.c bin/dd/dd.c bin/dd/misc.c bin/dd/position.c))
 $(eval $(call PROG_RULE,bin/echo,bin/echo/echo.c))
 $(eval $(call PROG_RULE,bin/pwd,bin/pwd/pwd.c))
 $(eval $(call PROG_RULE,bin/mkdir,bin/mkdir/mkdir.c))
@@ -476,6 +477,7 @@ USERLAND_BINS := \
 	$(ROOTFS)/bin/sh \
 	$(ROOTFS)/bin/ls \
 	$(ROOTFS)/bin/cat \
+	$(ROOTFS)/bin/dd \
 	$(ROOTFS)/bin/echo \
 	$(ROOTFS)/bin/pwd \
 	$(ROOTFS)/bin/mkdir \

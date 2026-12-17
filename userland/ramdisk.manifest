@@ -68,6 +68,8 @@ file /bin/ls
 mode 0755
 file /bin/cat
 mode 0755
+file /bin/dd
+mode 0755
 file /bin/echo
 mode 0755
 file /bin/pwd
@@ -95,6 +97,8 @@ mode 0755
 
 file /etc/rc
 mode 0755
+file /etc/fstab
+mode 0644
 file /etc/ttys
 mode 0644
 file /etc/passwd
