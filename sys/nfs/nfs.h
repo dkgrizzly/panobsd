@@ -60,9 +60,9 @@
 #ifndef NFS_MAXATTRTIMO
 #define NFS_MAXATTRTIMO     60
 #endif
-#define NFS_WSIZE           8192        /* Def. write data size <= 8192 */
-#define NFS_RSIZE           8192        /* Def. read data size <= 8192 */
-#define NFS_READDIRSIZE     8192        /* Def. readdir size */
+#define NFS_WSIZE           1024        /* Def. write data size (1 Ethernet frame) */
+#define NFS_RSIZE           1024        /* Def. read data size (1 Ethernet frame) */
+#define NFS_READDIRSIZE     4096        /* Def. readdir size (<= 3 frames, 4-slot RX ring) */
 #define NFS_DEFRAHEAD       1           /* Def. read ahead # blocks */
 #define NFS_MAXRAHEAD       4           /* Max. read ahead # blocks */
 #define NFS_MAXUIDHASH      64          /* Max. # of hashed uid entries/mp */
