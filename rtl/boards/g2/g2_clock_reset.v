@@ -118,8 +118,8 @@ module g2_clock_reset (
     BUFG u_bufg_125    (.I(c125_raw),    .O(clk_125));
     BUFG u_bufg_100    (.I(c100_raw),    .O(clk_100));
     BUFG u_bufg_50     (.I(c50_raw),     .O(clk_50));
+    BUFG u_bufg_25     (.I(c25_raw),     .O(clk_25));
     assign clk_100_90 = 1'b0;
-    assign clk_25     = 1'b0;
     assign clk_25_90  = 1'b0;
 
     // VCO = (125 MHz / 5) * 24 = 600 MHz -> /25 = 24.000 MHz exact USB2514 hub clock

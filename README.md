@@ -13,7 +13,7 @@
 | **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & USB HID (`ukbd0`/`ums0`) | Complete (Sim & Hardware Verified) |
 | **M5** | Gigabit Ethernet (`if_pano`), BSD TCP/IPv4, NFS Client & Network Tools | Complete (Sim & Hardware Verified) |
 | **M6** | USB Mass Storage (`sd0`) & Persistent 4.4BSD FFS Root Filesystem | Complete (Sim & Hardware Verified) |
-| **M7** | Audio (`/dev/dsp`), Dual-Head CH7301C (`DVI1`) & Performance Polish | Planned |
+| **M7** | Audio (`/dev/dsp`), Dual-Head CH7301C (`DVI1`) & Performance Polish | Complete (Sim Verified) |
 | **M8** | X11 (`Xfbdev`, XRandR, XFS, `xauth`/DES, XDMCP/`xdm`, `RENDER`, `twm` & `xterm`) | Complete (Sim Verified) |
 | **M9** | mbedTLS & `/dev/crypto` Hardware Crypto Offload (`dc` & `ftp` HTTPS) | Planned |
 | **M10** | `panobsd-ports` Cross-Build & `opkg` Package Ecosystem | Planned |

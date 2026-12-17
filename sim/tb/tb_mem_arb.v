@@ -84,6 +84,10 @@ module tb_mem_arb;
         .blit_mem_addr     (blit_addr), .blit_mem_wdata(blit_wdata), .blit_mem_wstrb(blit_wstrb),
         .blit_mem_rdata    (blit_rdata), .blit_mem_rvalid(blit_rvalid), .blit_mem_ready(blit_ready),
 
+        .aud_mem_req       (1'b0), .aud_mem_we(1'b0), .aud_mem_burst(1'b0),
+        .aud_mem_addr      (25'd0), .aud_mem_wdata(32'd0), .aud_mem_wstrb(4'd0),
+        .aud_mem_rdata     (), .aud_mem_rvalid(), .aud_mem_ready(),
+
         .ic_mem_req        (ic_req), .ic_mem_we(1'b0), .ic_mem_burst(ic_burst),
         .ic_mem_addr       (ic_addr), .ic_mem_wdata(32'd0), .ic_mem_wstrb(4'd0),
         .ic_mem_rdata      (ic_rdata), .ic_mem_rvalid(ic_rvalid), .ic_mem_ready(ic_ready),

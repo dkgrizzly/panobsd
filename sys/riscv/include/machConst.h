@@ -78,10 +78,64 @@
 #define PANO_GPIO_ETH_RST_N     (1u << 6)
 
 #define PANO_SPI_BASE           0xB0002000u
+#define PANO_AUD_CTRL_BASE      0xB0003000u
+#define PANO_AUD_I2S_BASE       0xB0004000u
 #define PANO_ETH_BASE           0xB0005000u
 #define PANO_VID_BASE           0xB0006000u
 #define PANO_ULPI_BASE          0xB2000000u
 #define PANO_ULPI_BRIDGE_BASE   0xB2040000u
+
+/*
+ * Audio Clock Synthesizer (IDT / G2 Audio DCMs) & WM8750 I2C (KSEG1)
+ */
+#define PANO_IDT_WORD           (*(volatile unsigned *)(PANO_AUD_CTRL_BASE + 0x00u))
+#define PANO_IDT_STATUS         (*(volatile unsigned *)(PANO_AUD_CTRL_BASE + 0x04u))
+#define PANO_AUD_I2C_CTRL       (*(volatile unsigned *)(PANO_AUD_CTRL_BASE + 0x10u))
+#define PANO_AUD_I2C_CMD        (*(volatile unsigned *)(PANO_AUD_CTRL_BASE + 0x14u))
+#define PANO_AUD_I2C_STATUS     (*(volatile unsigned *)(PANO_AUD_CTRL_BASE + 0x18u))
+
+#define PANO_I2C_OP_START       (1u << 8)
+#define PANO_I2C_OP_STOP        (2u << 8)
+#define PANO_I2C_OP_WRITE       (3u << 8)
+#define PANO_I2C_OP_READ        (4u << 8)
+#define PANO_I2C_READ_NACK      (1u << 11)
+#define PANO_I2C_STAT_BUSY      (1u << 8)
+#define PANO_I2C_STAT_ACK_ERR   (1u << 9)
+
+/*
+ * Audio I2S TX/RX + DMA Engine (KSEG1)
+ */
+#define PANO_AUD_CTRL           (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x00u))
+#define PANO_AUD_STATUS         (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x04u))
+#define PANO_AUD_DMA_BASE       (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x08u))
+#define PANO_AUD_DMA_LEN        (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x0Cu))
+#define PANO_AUD_DMA_RD_OFF     (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x10u))
+#define PANO_AUD_IRQ_STAT       (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x14u))
+#define PANO_AUD_FRAMES         (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x18u))
+#define PANO_AUD_UNDERRUNS      (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x1Cu))
+#define PANO_AUD_PEAK_LR        (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x20u))
+#define PANO_AUD_SLIP_CTRL      (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x24u))
+#define PANO_AUD_SLIP_COUNT     (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x28u))
+#define PANO_AUD_PEAK_BASS_LR   (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x2Cu))
+#define PANO_AUD_PEAK_TREB_LR   (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x30u))
+#define PANO_AUD_FIFO_PUSH      (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x34u))
+#define PANO_AUD_ADC_LR         (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x38u))
+#define PANO_AUD_ADC_CNT        (*(volatile unsigned *)(PANO_AUD_I2S_BASE + 0x3Cu))
+
+#define PANO_AUD_CTRL_TX_EN     (1u << 0)
+#define PANO_AUD_CTRL_DMA_EN    (1u << 1)
+#define PANO_AUD_CTRL_FMT_24B   (1u << 2)
+#define PANO_AUD_CTRL_RATE_2X   (1u << 3)
+#define PANO_AUD_CTRL_MUTE      (1u << 4)
+#define PANO_AUD_CTRL_FIFO_CLR  (1u << 5)
+#define PANO_AUD_CTRL_IRQ_HALF  (1u << 6)
+#define PANO_AUD_CTRL_IRQ_WRAP  (1u << 7)
+#define PANO_AUD_CTRL_IRQ_UND   (1u << 8)
+#define PANO_AUD_CTRL_MONO_EN   (1u << 9)
+#define PANO_AUD_CTRL_ADC_EN    (1u << 10)
+#define PANO_AUD_IRQ_HALF       (1u << 0)
+#define PANO_AUD_IRQ_WRAP       (1u << 1)
+#define PANO_AUD_IRQ_UNDERRUN   (1u << 2)
 
 /*
  * Display Controller, 2D Blitter & 64x64 Hardware Cursor (KSEG1)
@@ -192,6 +246,7 @@
 #define PANO_ULPI_XFER_SEND_ACK (1u << 24)
 
 #define PANO_IRQ_GPIO_BTN       (1u << 0)
+#define PANO_IRQ_AUD            (1u << 1)
 #define PANO_IRQ_VGA            (1u << 2)
 #define PANO_IRQ_USB            (1u << 3)
 #define PANO_IRQ_ETH            (1u << 4)

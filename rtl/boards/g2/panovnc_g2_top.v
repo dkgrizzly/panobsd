@@ -56,6 +56,12 @@ module panovnc_g2_top (
     inout  wire        vga_sda,
     inout  wire        audio_scl,
     inout  wire        audio_sda,
+    output wire        audio_bclk,
+    output wire        audio_adclrc,
+    input  wire        audio_adcdat,
+    output wire        audio_daclrc,
+    output wire        audio_dacdat,
+    output wire        audio_mclk,
 
     output wire        dvi0_hsync,
     output wire        dvi0_vsync,
@@ -236,8 +242,8 @@ module panovnc_g2_top (
     wire [7:0]  vid1_clk_prog_m, vid1_clk_prog_d;
     wire        pix1_clk, pix1_clk_90;
 
-    wire        idt_sclk_unused, idt_data_unused, idt_strobe_unused, mclk_sel_44k1_unused;
-    wire        audio_scl_unused, audio_sda_unused;
+    wire        idt_sclk_unused, idt_data_unused, idt_strobe_unused;
+    wire        mclk_sel_44k1, audio_mclk_bufg, aud_clk_locked_unused;
 
     wire        vga_hsync, vga_vsync, vga_blank_n;
     wire [7:0]  vga_r, vga_g, vga_b;
@@ -318,6 +324,22 @@ module panovnc_g2_top (
         .dvi_reset_n (dvi1_reset_n)
     );
 
+    g2_audio_clkgen u_g2_aud_clk (
+        .clk_25          (clk_25),
+        .rst_n           (soc_rst_n),
+        .mclk_sel_44k1   (mclk_sel_44k1),
+        .audio_mclk_bufg (audio_mclk_bufg),
+        .locked          (aud_clk_locked_unused)
+    );
+
+`ifdef SIMULATION
+    assign audio_mclk = audio_mclk_bufg;
+`else
+    ODDR2 #(.DDR_ALIGNMENT("NONE"), .INIT(1'b0), .SRTYPE("SYNC")) u_oddr_mclk (
+        .Q(audio_mclk), .C0(audio_mclk_bufg), .C1(~audio_mclk_bufg), .CE(1'b1), .D0(1'b1), .D1(1'b0), .R(1'b0), .S(1'b0)
+    );
+`endif
+
     panovnc_soc #(
         .BOOT_INIT_HEX     ("build/boot.hex"),
         .CLK_MHZ           (8'd50),
@@ -365,11 +387,16 @@ module panovnc_g2_top (
         .uart_rxd           (uart_rxd),
         .soft_reset_req     (soft_reset_req),
         .lpddr_rd_tap       (ddr2_rd_tap),
-        .audio_mclk_in      (pix0_clk),
+        .audio_mclk_in      (audio_mclk_bufg),
+        .audio_bclk         (audio_bclk),
+        .audio_daclrc       (audio_daclrc),
+        .audio_dacdat       (audio_dacdat),
+        .audio_adclrc       (audio_adclrc),
+        .audio_adcdat       (audio_adcdat),
         .idt_sclk           (idt_sclk_unused),
         .idt_data           (idt_data_unused),
         .idt_strobe         (idt_strobe_unused),
-        .mclk_sel_44k1      (mclk_sel_44k1_unused),
+        .mclk_sel_44k1      (mclk_sel_44k1),
         .audio_scl          (audio_scl),
         .audio_sda          (audio_sda),
         .pix0_clk           (pix0_clk),

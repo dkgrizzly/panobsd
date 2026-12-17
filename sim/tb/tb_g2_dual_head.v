@@ -183,6 +183,8 @@ module tb_g2_dual_head;
         .blit_mem_req(blit_req), .blit_mem_we(blit_we), .blit_mem_burst(blit_burst), .blit_mem_stream(blit_stream),
         .blit_mem_addr(blit_addr), .blit_mem_wdata(blit_wdata), .blit_mem_wstrb(blit_wstrb),
         .blit_mem_rdata(blit_rdata), .blit_mem_rvalid(blit_rvalid), .blit_mem_ready(blit_ready),
+        .aud_mem_req(1'b0), .aud_mem_we(1'b0), .aud_mem_burst(1'b0), .aud_mem_addr({(MEM_ADDR_W-2){1'b0}}), .aud_mem_wdata(32'd0), .aud_mem_wstrb(4'd0),
+        .aud_mem_rdata(), .aud_mem_rvalid(), .aud_mem_ready(),
         .ic_mem_req(1'b0), .ic_mem_we(1'b0), .ic_mem_burst(1'b0), .ic_mem_addr(25'd0), .ic_mem_wdata(32'd0), .ic_mem_wstrb(4'd0),
         .ic_mem_rdata(), .ic_mem_rvalid(), .ic_mem_ready(),
         .dc_mem_req(1'b0), .dc_mem_we(1'b0), .dc_mem_burst(1'b0), .dc_mem_addr(25'd0), .dc_mem_wdata(32'd0), .dc_mem_wstrb(4'd0),

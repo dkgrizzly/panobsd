@@ -86,6 +86,7 @@ static int       g_tcp_listen = -1;
 static char      g_sock_path[96];
 static const char *g_auth_opt = NULL;
 static const char *g_fp_opt = NULL;
+static int         g_head1_mode = 1; /* 1=mirror, 0=off, 2=extend */
 static XdmcpMode g_xdmcp_mode = XDMCP_MODE_NONE;
 static const char *g_xdmcp_host = NULL;
 static int       g_xdmcp_port = XDMCP_DEFAULT_PORT;
@@ -391,6 +392,22 @@ static int init_display_and_input(void)
 
 		if (apply_display_mode(target_idx) != 0)
 			return -1;
+
+		if (inf.caps & PANO_FB_CAP_DUAL_HEAD) {
+			struct pano_fb_head_mode hm;
+			memset(&hm, 0, sizeof(hm));
+			hm.head = 1;
+			if (g_head1_mode == 0) {
+				hm.enable = 0;
+			} else if (g_head1_mode == 2) {
+				hm.enable = 1;
+				hm.mirror = 0;
+			} else {
+				hm.enable = 1;
+				hm.mirror = 1;
+			}
+			(void)ioctl(g_fb_fd, FBIOSET_HEAD_MODE, &hm);
+		}
 
 		g_ptr_x = g_scr_w / 2;
 		g_ptr_y = g_scr_h / 2;
@@ -3274,6 +3291,14 @@ static void parse_args(int argc, char **argv)
 			g_auth_opt = argv[++i];
 		} else if (strcmp(argv[i], "-fp") == 0 && i + 1 < argc) {
 			g_fp_opt = argv[++i];
+		} else if (strcmp(argv[i], "-head1") == 0 && i + 1 < argc) {
+			const char *hm = argv[++i];
+			if (strcmp(hm, "off") == 0)
+				g_head1_mode = 0;
+			else if (strcmp(hm, "extend") == 0)
+				g_head1_mode = 2;
+			else
+				g_head1_mode = 1;
 		} else if (strcmp(argv[i], "-query") == 0 && i + 1 < argc) {
 			g_xdmcp_mode = XDMCP_MODE_QUERY;
 			g_xdmcp_host = argv[++i];

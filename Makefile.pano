@@ -53,7 +53,8 @@ VIDEO_SRCS     := \
 	rtl/vga/blitter_2d.v \
 	rtl/vga/video_scanout.v \
 	rtl/vga/video_ctrl.v \
-	rtl/audio/idt_i2c_ctrl.v
+	rtl/audio/idt_i2c_ctrl.v \
+	rtl/audio/audio_i2s_dma.v
 
 USB_SRCS       := \
 	rtl/usb/isp1760_bridge.v \
@@ -98,7 +99,8 @@ SOC_SRCS       := \
 
 G2_VID_SRCS    := \
 	rtl/vga/dvi_ch7301_tx.v \
-	rtl/boards/g2/g2_video_clkgen.v
+	rtl/boards/g2/g2_video_clkgen.v \
+	rtl/boards/g2/g2_audio_clkgen.v
 
 DDR2_SRCS      := \
 	rtl/mem/ddr2_phy_s6.v \
@@ -113,8 +115,8 @@ PV_GIT_DIRTY   := $(shell git status --porcelain 2>/dev/null | grep -q . && echo
 
 .PHONY: help check-tools check-licenses check-privacy rv32-check \
         boot-rom panoboot mkspifs ufstool kernel-strip usb-root usb-root-full userland-full test-panoboot-host test-m2-verilator \
-        test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator x11 test-m8-host \
-        test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 \
+        test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator test-m7-verilator x11 test-m8-host \
+        test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 test-m7-audio \
         test-m1-mmu test-m1-verilator test-panoflash soc-g2-synth soc-g2-bit \
         gateware-g2 soc-g2-prog clean
 
@@ -137,6 +139,7 @@ help:
 	@echo "  make -f Makefile.pano test-caches    - Run I-Cache / D-Cache / AHB Icarus testbench"
 	@echo "  make -f Makefile.pano test-periph    - Run Timer / UART / GPIO / SPI Master Icarus testbench"
 	@echo "  make -f Makefile.pano test-ddr2      - Run G2 Dual-Bank DDR2 JEDEC Icarus testbench"
+	@echo "  make -f Makefile.pano test-m7-audio  - Run M7 Audio I2S + DMA Icarus unit testbench"
 	@echo "  make -f Makefile.pano test-m1-mmu    - Run Hazard3 TLB MMU Icarus unit testbench"
 	@echo "  make -f Makefile.pano test-m1-verilator - Run M1 Verilator full-SoC MMU/A/B verification"
 	@echo "  make -f Makefile.pano test-panoflash - Run panoflash.py unit tests"
@@ -206,6 +209,11 @@ test-ddr2: $(BUILD_DIR)
 	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_ddr2_ctrl.vvp \
 		$(DDR2_SRCS) sim/models/ddr2_model.v sim/tb/tb_ddr2_ctrl.v
 	$(VVP) $(BUILD_DIR)/tb_ddr2_ctrl.vvp
+
+test-m7-audio: $(BUILD_DIR) rtl/audio/audio_i2s_dma.v rtl/vga/dp_bram_1024x32_cdc.v sim/tb/tb_audio_i2s_dma.v
+	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_audio_i2s_dma.vvp \
+		rtl/vga/dp_bram_1024x32_cdc.v rtl/audio/audio_i2s_dma.v sim/tb/tb_audio_i2s_dma.v
+	$(VVP) $(BUILD_DIR)/tb_audio_i2s_dma.vvp
 
 test-m1-mmu: $(BUILD_DIR)
 	$(IVERILOG) -g2012 -Wall -o $(BUILD_DIR)/tb_mmu_tlb.vvp \
@@ -354,7 +362,7 @@ $(BUILD_DIR)/ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool userland userland/ram
 	: > $(BUILD_DIR)/rootfs/var/log/wtmp
 	cp userland/etc/rc userland/etc/fstab userland/etc/ttys userland/etc/passwd userland/etc/group userland/etc/profile userland/etc/termcap userland/etc/hosts userland/etc/protocols userland/etc/services $(BUILD_DIR)/rootfs/etc/
 	rm -f $@
-	$(BUILD_DIR)/ufstool --new --size=2560 --manifest=userland/ramdisk.manifest $@ $(BUILD_DIR)/rootfs
+	$(BUILD_DIR)/ufstool --new --size=3072 --manifest=userland/ramdisk.manifest $@ $(BUILD_DIR)/rootfs
 	$(BUILD_DIR)/ufstool --check $@
 
 ramdisk: $(BUILD_DIR)/ramdisk.fs
@@ -442,6 +450,20 @@ test-m6-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2
 		sim/models/ddr2_model.v sim/models/m25p80_model.v \
 		sim/verilator/tb_soc_m6_sd_ffs.cpp
 	./obj_dir/m6_sd_ffs/Vsoc_g2_sim_top
+
+test-m7-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m7_audio_dualhead.cpp
+	@mkdir -p obj_dir/m7_audio_dualhead
+	$(VERILATOR) --cc --exe --build -j 4 -CFLAGS "-O2" -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/boot.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_m3_shell.hex"' \
+		$(HAZARD3_INC) --top-module soc_g2_sim_top -Mdir obj_dir/m7_audio_dualhead \
+		sim/verilator/soc_g2_sim_top.v $(SOC_SRCS) $(DDR2_SRCS) \
+		sim/models/ddr2_model.v sim/models/m25p80_model.v \
+		sim/verilator/tb_soc_m7_audio_dualhead.cpp
+	./obj_dir/m7_audio_dualhead/Vsoc_g2_sim_top
 
 $(BUILD_DIR)/m3_smoke_ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool
 	$(BUILD_DIR)/ufstool --new --size=256 $@

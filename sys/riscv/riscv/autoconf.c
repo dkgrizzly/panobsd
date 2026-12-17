@@ -29,6 +29,7 @@ int cpuspeed = 50;
 extern void uart_pano_attach __P((int));
 extern void md_pano_attach __P((int));
 extern void fb_pano_attach __P((int));
+extern void audio_pano_attach __P((int));
 extern void ulpi_pano_attach __P((int));
 extern void sd_pano_attach __P((int));
 extern void loopattach __P((int));
@@ -59,6 +60,7 @@ configure(void)
     uart_pano_attach(0);
     md_pano_attach(0);
     fb_pano_attach(0);
+    audio_pano_attach(0);
     ulpi_pano_attach(0);
     sd_pano_attach(0);
     loopattach(1);

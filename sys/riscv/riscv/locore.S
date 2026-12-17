@@ -697,6 +697,22 @@ ovbcopy:
 	or	t0, a0, a1
 	andi	t0, t0, 3
 	bnez	t0, 2f
+	li	t0, 16
+	bltu	a2, t0, 4f
+5:
+	lw	t1, 0(a0)
+	lw	t2, 4(a0)
+	lw	t3, 8(a0)
+	lw	t4, 12(a0)
+	sw	t1, 0(a1)
+	sw	t2, 4(a1)
+	sw	t3, 8(a1)
+	sw	t4, 12(a1)
+	addi	a0, a0, 16
+	addi	a1, a1, 16
+	addi	a2, a2, -16
+	bgeu	a2, t0, 5b
+4:
 	li	t0, 4
 	bltu	a2, t0, 2f
 1:
@@ -721,14 +737,14 @@ ovbcopy:
 	.type	memcpy, @function
 memcpy:
 	/* memcpy(dst, src, len) -> swap a0/a1, preserve return dst */
-	mv	t3, a0
-	mv	t4, a1
-	mv	a0, t4
-	mv	a1, t3
-	mv	t5, ra
+	mv	t5, a0
+	mv	t6, a1
+	mv	a0, t6
+	mv	a1, t5
+	mv	t6, ra
 	call	.Lbcopy_fwd
-	mv	a0, t3
-	mv	ra, t5
+	mv	a0, t5
+	mv	ra, t6
 	ret
 
 	.globl	bzero
@@ -737,6 +753,17 @@ bzero:
 	beqz	a1, 3f
 	andi	t0, a0, 3
 	bnez	t0, 2f
+	li	t0, 16
+	bltu	a1, t0, 4f
+5:
+	sw	zero, 0(a0)
+	sw	zero, 4(a0)
+	sw	zero, 8(a0)
+	sw	zero, 12(a0)
+	addi	a0, a0, 16
+	addi	a1, a1, -16
+	bgeu	a1, t0, 5b
+4:
 	li	t0, 4
 	bltu	a1, t0, 2f
 1:
@@ -758,13 +785,41 @@ bzero:
 memset:
 	mv	t3, a0
 	andi	a1, a1, 0xFF
+	beqz	a2, 4f
+	/* Word fill when aligned and >= 4 bytes */
+	andi	t0, a0, 3
+	bnez	t0, 3f
+	li	t0, 4
+	bltu	a2, t0, 3f
+	slli	t1, a1, 8
+	or	t1, t1, a1
+	slli	t2, t1, 16
+	or	t1, t1, t2
+	li	t0, 16
+	bltu	a2, t0, 2f
 1:
-	beqz	a2, 2f
+	sw	t1, 0(a0)
+	sw	t1, 4(a0)
+	sw	t1, 8(a0)
+	sw	t1, 12(a0)
+	addi	a0, a0, 16
+	addi	a2, a2, -16
+	bgeu	a2, t0, 1b
+2:
+	li	t0, 4
+	bltu	a2, t0, 3f
+5:
+	sw	t1, 0(a0)
+	addi	a0, a0, 4
+	addi	a2, a2, -4
+	bgeu	a2, t0, 5b
+3:
+	beqz	a2, 4f
 	sb	a1, 0(a0)
 	addi	a0, a0, 1
 	addi	a2, a2, -1
-	j	1b
-2:
+	j	3b
+4:
 	mv	a0, t3
 	ret
 

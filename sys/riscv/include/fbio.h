@@ -23,8 +23,9 @@
 #define KD_TEXT         0
 #define KD_GRAPHICS     1
 
-#define PANO_FB_CAP_BLIT2D  0x00000001u
-#define PANO_FB_CAP_CURSOR  0x00000002u
+#define PANO_FB_CAP_BLIT2D      0x00000001u
+#define PANO_FB_CAP_CURSOR      0x00000002u
+#define PANO_FB_CAP_DUAL_HEAD   0x00000004u
 
 struct pano_fb_info {
     u_int32_t width;
@@ -82,6 +83,31 @@ struct pano_fb_edid {
     u_int8_t  raw[128];
 };
 
+struct pano_fb_head_info {
+    u_int32_t head;        /* IN: 0 or 1 */
+    u_int32_t present;     /* OUT: hardware head present */
+    u_int32_t enc_acked;   /* OUT: CH7301C I2C ACKed (0x76 / 0x75) */
+    u_int32_t enabled;     /* OUT: scanout enabled */
+    u_int32_t mirror;      /* OUT: 1 if Head 1 mirrors Head 0 */
+    u_int32_t width;       /* OUT: active width */
+    u_int32_t height;      /* OUT: active height */
+    u_int32_t bpp;         /* OUT: bits per pixel (16/32) */
+    u_int32_t pitch;       /* OUT: bytes per scanline */
+    u_int32_t origin_x;    /* OUT: viewport X offset in framebuffer */
+    u_int32_t origin_y;    /* OUT: viewport Y offset in framebuffer */
+    u_int32_t clk_locked;  /* OUT: DCM_CLKGEN locked */
+};
+
+struct pano_fb_head_mode {
+    u_int32_t head;        /* 0 or 1 */
+    u_int32_t enable;      /* 0=disable/powerdown CH7301C, 1=enable */
+    u_int32_t mirror;      /* Head 1 only: 1=mirror Head 0, 0=independent */
+    u_int32_t width;       /* 0=inherit Head 0 */
+    u_int32_t height;      /* 0=inherit Head 0 */
+    u_int32_t origin_x;    /* viewport X offset (independent mode) */
+    u_int32_t origin_y;    /* viewport Y offset (independent mode) */
+};
+
 #define FBIOGET_INFO        _IOR('F', 1, struct pano_fb_info)
 #define FBIOSET_MODE        _IOWR('F', 2, struct pano_fb_mode)
 #define FBIO_BLIT_FILL      _IOW('F', 3, struct pano_fb_fill)
@@ -90,6 +116,8 @@ struct pano_fb_edid {
 #define FBIO_CURSOR_MOVE    _IOW('F', 6, struct pano_fb_cursor_pos)
 #define FBIO_CURSOR_ENABLE  _IOW('F', 7, int)
 #define FBIOGET_EDID        _IOR('F', 8, struct pano_fb_edid)
+#define FBIOGET_HEAD_INFO   _IOWR('F', 9, struct pano_fb_head_info)
+#define FBIOSET_HEAD_MODE   _IOWR('F', 10, struct pano_fb_head_mode)
 
 #define KDSETMODE           _IOW('K', 10, int)
 #define KDGETMODE           _IOR('K', 11, int)

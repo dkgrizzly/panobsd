@@ -62,8 +62,13 @@ module panovnc_soc #(
     output wire        soft_reset_req,
     output wire [2:0]  lpddr_rd_tap,
 
-    // IDT ICS307M (G1 Pixel Clock) & Audio Codec I2C
+    // IDT ICS307M (G1 Pixel Clock) & Audio Codec I2C / I2S
     input  wire        audio_mclk_in,
+    output wire        audio_bclk,
+    output wire        audio_daclrc,
+    output wire        audio_dacdat,
+    output wire        audio_adclrc,
+    input  wire        audio_adcdat,
     output wire        idt_sclk,
     output wire        idt_data,
     output wire        idt_strobe,
@@ -202,12 +207,18 @@ module panovnc_soc #(
     wire [31:0] scratch_hrdata;
 
     wire        aud_ctrl_hsel, aud_i2s_hsel, eth_hsel, usb_hsel, vga_hsel, crypto_hsel;
-    wire [31:0] aud_ctrl_hrdata, eth_hrdata, usb_hrdata, vga_hrdata, crypto_hrdata;
+    wire [31:0] aud_ctrl_hrdata, aud_i2s_hrdata, eth_hrdata, usb_hrdata, vga_hrdata, crypto_hrdata;
     wire        aud_ctrl_hreadyout, aud_ctrl_hresp;
+    wire        aud_i2s_hreadyout, aud_i2s_hresp;
     wire        eth_hreadyout, eth_hresp, eth_irq_out;
     wire        usb_hreadyout, usb_hresp;
     wire        vga_hreadyout, vga_hresp;
     wire        crypto_hreadyout, crypto_hresp;
+
+    wire                  aud_mem_req, aud_mem_we, aud_mem_burst, aud_mem_rvalid, aud_mem_ready;
+    wire [MEM_ADDR_W-1:2] aud_mem_addr;
+    wire [31:0]           aud_mem_wdata, aud_mem_rdata;
+    wire [3:0]            aud_mem_wstrb;
 
     wire                  vid0_mem_req, vid0_mem_we, vid0_mem_burst, vid0_mem_rvalid, vid0_mem_rvalid_wide, vid0_mem_ready;
     wire [1:0]            vid0_mem_stream;
@@ -238,7 +249,7 @@ module panovnc_soc #(
     wire [3:0]            dc_mem_wstrb;
 
     wire        flush_i_reg, flush_d_reg;
-    wire        gpio_btn_irq, uart_rx_irq, vga_irq, usb_irq_out;
+    wire        gpio_btn_irq, aud_irq, uart_rx_irq, vga_irq, usb_irq_out;
     wire [15:0] irq_to_cpu;
     wire        timer_irq_to_cpu;
 
@@ -395,9 +406,9 @@ module panovnc_soc #(
         .aud_ctrl_hreadyout(aud_ctrl_hreadyout),
         .aud_ctrl_hresp    (aud_ctrl_hresp),
         .aud_i2s_hsel      (aud_i2s_hsel),
-        .aud_i2s_hrdata    (32'd0),
-        .aud_i2s_hreadyout (1'b1),
-        .aud_i2s_hresp     (1'b0),
+        .aud_i2s_hrdata    (aud_i2s_hrdata),
+        .aud_i2s_hreadyout (aud_i2s_hreadyout),
+        .aud_i2s_hresp     (aud_i2s_hresp),
         .eth_hsel          (eth_hsel),
         .eth_hrdata        (eth_hrdata),
         .eth_hreadyout     (eth_hreadyout),
@@ -452,6 +463,15 @@ module panovnc_soc #(
         .blit_mem_rdata    (blit_mem_rdata),
         .blit_mem_rvalid   (blit_mem_rvalid),
         .blit_mem_ready    (blit_mem_ready),
+        .aud_mem_req       (aud_mem_req),
+        .aud_mem_we        (aud_mem_we),
+        .aud_mem_burst     (aud_mem_burst),
+        .aud_mem_addr      (aud_mem_addr),
+        .aud_mem_wdata     (aud_mem_wdata),
+        .aud_mem_wstrb     (aud_mem_wstrb),
+        .aud_mem_rdata     (aud_mem_rdata),
+        .aud_mem_rvalid    (aud_mem_rvalid),
+        .aud_mem_ready     (aud_mem_ready),
         .ic_mem_req        (ic_mem_req),
         .ic_mem_we         (ic_mem_we),
         .ic_mem_burst      (ic_mem_burst),
@@ -607,7 +627,7 @@ module panovnc_soc #(
         .flush_d        (flush_d_reg),
         .soft_reset_req (soft_reset_req),
         .lpddr_rd_tap   (lpddr_rd_tap),
-        .irq_in         ({10'd0, uart_rx_irq, eth_irq_out, usb_irq_out, vga_irq, 1'b0, gpio_btn_irq}),
+        .irq_in         ({10'd0, uart_rx_irq, eth_irq_out, usb_irq_out, vga_irq, aud_irq, gpio_btn_irq}),
         .irq_out        (irq_to_cpu),
         .timer_irq_out  (timer_irq_to_cpu)
     );
@@ -688,6 +708,38 @@ module panovnc_soc #(
         .sim_audio_sda_i   (sim_audio_sda_i),
         .sim_audio_sda_oe_n(sim_audio_sda_oe_n)
 `endif
+    );
+
+    audio_i2s_dma #(
+        .MEM_ADDR_W (MEM_ADDR_W)
+    ) u_audio_i2s (
+        .clk            (clk),
+        .rst_n          (rst_n),
+        .hsel           (aud_i2s_hsel),
+        .htrans         (d_htrans),
+        .hwrite         (d_hwrite),
+        .haddr          (d_haddr),
+        .hwdata         (d_hwdata),
+        .hready_in      (d_hready),
+        .hrdata         (aud_i2s_hrdata),
+        .hreadyout      (aud_i2s_hreadyout),
+        .hresp          (aud_i2s_hresp),
+        .aud_mem_req    (aud_mem_req),
+        .aud_mem_we     (aud_mem_we),
+        .aud_mem_burst  (aud_mem_burst),
+        .aud_mem_addr   (aud_mem_addr),
+        .aud_mem_wdata  (aud_mem_wdata),
+        .aud_mem_wstrb  (aud_mem_wstrb),
+        .aud_mem_rdata  (aud_mem_rdata),
+        .aud_mem_rvalid (aud_mem_rvalid),
+        .aud_mem_ready  (aud_mem_ready),
+        .aud_irq        (aud_irq),
+        .audio_mclk     (audio_mclk_in),
+        .audio_bclk     (audio_bclk),
+        .audio_daclrc   (audio_daclrc),
+        .audio_dacdat   (audio_dacdat),
+        .audio_adclrc   (audio_adclrc),
+        .audio_adcdat   (audio_adcdat)
     );
 
     video_ctrl #(

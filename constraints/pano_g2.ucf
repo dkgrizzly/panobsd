@@ -258,9 +258,8 @@ NET "u_g2_clk.c50_raw"           TNM_NET = "tnm_clk_50";
 NET "u_g2_clk.c125_raw"          TNM_NET = "tnm_clk_125";
 NET "u_g2_vid0_clk.phase_clk0_raw" TNM_NET = "tnm_vid0_clk";
 NET "u_g2_vid1_clk.phase_clk0_raw" TNM_NET = "tnm_vid1_clk";
-# M12 audio MCLK CDC constraints (uncommented in M12):
-# NET "u_g2_aud_clk.mclk_48_raw"   TNM_NET = "tnm_mclk_48";
-# NET "u_g2_aud_clk.mclk_44_raw"   TNM_NET = "tnm_mclk_44";
+NET "u_g2_aud_clk.mclk_48_raw"   TNM_NET = "tnm_mclk_48";
+NET "u_g2_aud_clk.mclk_44_raw"   TNM_NET = "tnm_mclk_44";
 TIMESPEC "TS_cdc_50_to_125"      = FROM "tnm_clk_50"   TO "tnm_clk_125"  TIG;
 TIMESPEC "TS_cdc_125_to_50"      = FROM "tnm_clk_125"  TO "tnm_clk_50"   TIG;
 TIMESPEC "TS_cdc_50_to_vid0"     = FROM "tnm_clk_50"   TO "tnm_vid0_clk" TIG;
@@ -273,10 +272,10 @@ TIMESPEC "TS_cdc_50_to_txc"      = FROM "tnm_clk_50"  TO "eth_txc"     TIG;
 TIMESPEC "TS_cdc_txc_to_50"      = FROM "eth_txc"     TO "tnm_clk_50"  TIG;
 TIMESPEC "TS_cdc_50_to_ulpi"     = FROM "tnm_clk_50"   TO "ulpi_clk_pll" TIG;
 TIMESPEC "TS_cdc_ulpi_to_50"     = FROM "ulpi_clk_pll" TO "tnm_clk_50"   TIG;
-# TIMESPEC "TS_cdc_50_to_mclk48"   = FROM "tnm_clk_50"  TO "tnm_mclk_48" TIG;
-# TIMESPEC "TS_cdc_mclk48_to_50"   = FROM "tnm_mclk_48" TO "tnm_clk_50"  TIG;
-# TIMESPEC "TS_cdc_50_to_mclk44"   = FROM "tnm_clk_50"  TO "tnm_mclk_44" TIG;
-# TIMESPEC "TS_cdc_mclk44_to_50"   = FROM "tnm_mclk_44" TO "tnm_clk_50"  TIG;
+TIMESPEC "TS_cdc_50_to_mclk48"   = FROM "tnm_clk_50"  TO "tnm_mclk_48" TIG;
+TIMESPEC "TS_cdc_mclk48_to_50"   = FROM "tnm_mclk_48" TO "tnm_clk_50"  TIG;
+TIMESPEC "TS_cdc_50_to_mclk44"   = FROM "tnm_clk_50"  TO "tnm_mclk_44" TIG;
+TIMESPEC "TS_cdc_mclk44_to_50"   = FROM "tnm_mclk_44" TO "tnm_clk_50"  TIG;
 
 # Keep DDR2 read capture FFs beside ILOGIC pads and each OE/DM FF local
 NET "u_ddr2.u_phy.dq_in_r[*]" MAXDELAY = 1.6 ns;

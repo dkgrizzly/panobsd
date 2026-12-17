@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// PanoVNC AHB-Lite Interconnect & Strict-Priority Memory Bus Arbiter
-// Arbitration Priority (SPEC-002): VID0 > VID1 > BLIT > DCACHE > ICACHE
+// PanoBSD AHB-Lite Interconnect & Strict-Priority Memory Bus Arbiter
+// Arbitration Priority (SPEC-002): VID0 > VID1 > AUD > BLIT > DCACHE > ICACHE
 
 `timescale 1ns / 1ps
 
@@ -111,7 +111,7 @@ module ahb_interconnect #(
     input  wire        scratch_hreadyout,
     input  wire        scratch_hresp,
 
-    // Strict Priority External Memory Masters: VID0 > VID1 > BLIT > DC > IC
+    // Strict Priority External Memory Masters: VID0 > VID1 > AUD > BLIT > DC > IC
     input  wire                  vid0_mem_req,
     input  wire                  vid0_mem_we,
     input  wire                  vid0_mem_burst,
@@ -148,6 +148,16 @@ module ahb_interconnect #(
     output wire [31:0]           blit_mem_rdata,
     output wire                  blit_mem_rvalid,
     output wire                  blit_mem_ready,
+
+    input  wire                  aud_mem_req,
+    input  wire                  aud_mem_we,
+    input  wire                  aud_mem_burst,
+    input  wire [MEM_ADDR_W-1:2] aud_mem_addr,
+    input  wire [31:0]           aud_mem_wdata,
+    input  wire [3:0]            aud_mem_wstrb,
+    output wire [31:0]           aud_mem_rdata,
+    output wire                  aud_mem_rvalid,
+    output wire                  aud_mem_ready,
 
     input  wire                  ic_mem_req,
     input  wire                  ic_mem_we,
@@ -405,7 +415,7 @@ module ahb_interconnect #(
     assign d_hresp  = d_hresp_mux;
 
     // -------------------------------------------------------------------------
-    // Memory Bus Arbiter (VID0 > VID1 > BLIT > DC > IC; locks active transaction)
+    // Memory Bus Arbiter (VID0 > VID1 > AUD > BLIT > DC > IC; locks active transaction)
     // -------------------------------------------------------------------------
     localparam [2:0]
         ARB_IDLE = 3'd0,
@@ -413,7 +423,8 @@ module ahb_interconnect #(
         ARB_VID1 = 3'd2,
         ARB_BLIT = 3'd3,
         ARB_DC   = 3'd4,
-        ARB_IC   = 3'd5;
+        ARB_IC   = 3'd5,
+        ARB_AUD  = 3'd6;
 
     reg [2:0] arb_state     = ARB_IDLE;
     reg       arb_wait_ack  = 1'b0;
@@ -422,24 +433,28 @@ module ahb_interconnect #(
 
     wire vid0_grant = (arb_state == ARB_VID0) || (arb_state == ARB_IDLE && vid0_mem_req);
     wire vid1_grant = (arb_state == ARB_VID1) || (arb_state == ARB_IDLE && !vid0_mem_req && vid1_mem_req);
-    wire blit_grant = (arb_state == ARB_BLIT) || (arb_state == ARB_IDLE && !vid0_mem_req && !vid1_mem_req && blit_mem_req);
-    wire dc_grant   = (arb_state == ARB_DC)   || (arb_state == ARB_IDLE && !vid0_mem_req && !vid1_mem_req && !blit_mem_req && dc_mem_req);
-    wire ic_grant   = (arb_state == ARB_IC)   || (arb_state == ARB_IDLE && !vid0_mem_req && !vid1_mem_req && !blit_mem_req && !dc_mem_req && ic_mem_req);
+    wire aud_grant  = (arb_state == ARB_AUD)  || (arb_state == ARB_IDLE && !vid0_mem_req && !vid1_mem_req && aud_mem_req);
+    wire blit_grant = (arb_state == ARB_BLIT) || (arb_state == ARB_IDLE && !vid0_mem_req && !vid1_mem_req && !aud_mem_req && blit_mem_req);
+    wire dc_grant   = (arb_state == ARB_DC)   || (arb_state == ARB_IDLE && !vid0_mem_req && !vid1_mem_req && !aud_mem_req && !blit_mem_req && dc_mem_req);
+    wire ic_grant   = (arb_state == ARB_IC)   || (arb_state == ARB_IDLE && !vid0_mem_req && !vid1_mem_req && !aud_mem_req && !blit_mem_req && !dc_mem_req && ic_mem_req);
 
     // Helper signals for the selected idle-state requester
-    wire        idle_any_req = vid0_mem_req || vid1_mem_req || blit_mem_req || dc_mem_req || ic_mem_req;
+    wire        idle_any_req = vid0_mem_req || vid1_mem_req || aud_mem_req || blit_mem_req || dc_mem_req || ic_mem_req;
     wire [2:0]  idle_nxt_st  = vid0_mem_req ? ARB_VID0 :
                                (vid1_mem_req ? ARB_VID1 :
+                               (aud_mem_req  ? ARB_AUD  :
                                (blit_mem_req ? ARB_BLIT :
-                               (dc_mem_req   ? ARB_DC   : ARB_IC)));
+                               (dc_mem_req   ? ARB_DC   : ARB_IC))));
     wire        idle_we      = vid0_mem_req ? vid0_mem_we :
                                (vid1_mem_req ? vid1_mem_we :
+                               (aud_mem_req  ? aud_mem_we  :
                                (blit_mem_req ? blit_mem_we :
-                               (dc_mem_req   ? dc_mem_we   : 1'b0)));
+                               (dc_mem_req   ? dc_mem_we   : 1'b0))));
     wire        idle_burst   = vid0_mem_req ? vid0_mem_burst :
                                (vid1_mem_req ? vid1_mem_burst :
+                               (aud_mem_req  ? aud_mem_burst  :
                                (blit_mem_req ? blit_mem_burst :
-                               (dc_mem_req   ? dc_mem_burst   : ic_mem_burst)));
+                               (dc_mem_req   ? dc_mem_burst   : ic_mem_burst))));
     wire [1:0]  idle_stream  = vid0_mem_req ? vid0_mem_stream :
                                (vid1_mem_req ? vid1_mem_stream : 2'd0);
 
@@ -479,7 +494,7 @@ module ahb_interconnect #(
                     end
                 end
 
-                ARB_VID0, ARB_VID1, ARB_BLIT, ARB_DC, ARB_IC: begin
+                ARB_VID0, ARB_VID1, ARB_AUD, ARB_BLIT, ARB_DC, ARB_IC: begin
                     if (arb_wait_ack && mem_ready)
                         arb_wait_ack <= 1'b0;
                     if (arb_is_write) begin
@@ -504,28 +519,34 @@ module ahb_interconnect #(
     assign mem_req   = (arb_state == ARB_IDLE) ? idle_any_req : arb_wait_ack;
     assign mem_we    = vid0_grant ? vid0_mem_we    :
                        (vid1_grant ? vid1_mem_we    :
+                       (aud_grant  ? aud_mem_we     :
                        (blit_grant ? blit_mem_we    :
-                       (dc_grant   ? dc_mem_we      : 1'b0)));
+                       (dc_grant   ? dc_mem_we      : 1'b0))));
     assign mem_burst = vid0_grant ? vid0_mem_burst :
                        (vid1_grant ? vid1_mem_burst :
+                       (aud_grant  ? aud_mem_burst  :
                        (blit_grant ? blit_mem_burst :
                        (dc_grant   ? dc_mem_burst   :
-                       (ic_grant   ? ic_mem_burst   : 1'b0))));
+                       (ic_grant   ? ic_mem_burst   : 1'b0)))));
     assign mem_stream = vid0_grant ? vid0_mem_stream :
                         (vid1_grant ? vid1_mem_stream :
-                        (blit_grant ? blit_mem_stream : 2'd0));
+                        (aud_grant  ? 2'd0 :
+                        (blit_grant ? blit_mem_stream : 2'd0)));
     assign mem_addr  = vid0_grant ? vid0_mem_addr  :
                        (vid1_grant ? vid1_mem_addr  :
+                       (aud_grant  ? aud_mem_addr   :
                        (blit_grant ? blit_mem_addr  :
-                       (dc_grant   ? dc_mem_addr    : ic_mem_addr)));
+                       (dc_grant   ? dc_mem_addr    : ic_mem_addr))));
     assign mem_wdata = vid0_grant ? vid0_mem_wdata :
                        (vid1_grant ? vid1_mem_wdata :
+                       (aud_grant  ? aud_mem_wdata  :
                        (blit_grant ? blit_mem_wdata :
-                       (dc_grant   ? dc_mem_wdata   : 32'd0)));
+                       (dc_grant   ? dc_mem_wdata   : 32'd0))));
     assign mem_wstrb = vid0_grant ? vid0_mem_wstrb :
                        (vid1_grant ? vid1_mem_wstrb :
+                       (aud_grant  ? aud_mem_wstrb  :
                        (blit_grant ? blit_mem_wstrb :
-                       (dc_grant   ? dc_mem_wstrb   : 4'b0000)));
+                       (dc_grant   ? dc_mem_wstrb   : 4'b0000))));
 
     assign vid0_mem_rdata       = mem_rdata;
     assign vid0_mem_rdata_hi    = mem_rdata_hi;
@@ -538,6 +559,10 @@ module ahb_interconnect #(
     assign vid1_mem_rvalid      = (arb_state == ARB_VID1 || (arb_state == ARB_IDLE && vid1_grant)) && mem_rvalid;
     assign vid1_mem_rvalid_wide = (arb_state == ARB_VID1 || (arb_state == ARB_IDLE && vid1_grant)) && mem_rvalid_wide;
     assign vid1_mem_ready       = vid1_grant && mem_ready;
+
+    assign aud_mem_rdata   = mem_rdata;
+    assign aud_mem_rvalid  = (arb_state == ARB_AUD  || (arb_state == ARB_IDLE && aud_grant))  && mem_rvalid;
+    assign aud_mem_ready   = aud_grant  && mem_ready;
 
     assign blit_mem_rdata  = mem_rdata;
     assign blit_mem_rvalid = (arb_state == ARB_BLIT || (arb_state == ARB_IDLE && blit_grant)) && mem_rvalid;

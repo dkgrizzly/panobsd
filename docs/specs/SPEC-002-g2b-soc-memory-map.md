@@ -7,7 +7,8 @@
 | `0x1000_0000 – 0x1000_0FFF` | `4 KB` | System / Timer / IRQ | `SYS_ID`, `MTIMECMP`, `IRQ_PENDING/ENABLE`, `SOFT_RESET` |
 | `0x1000_1000 – 0x1000_1FFF` | `4 KB` | GPIO & Debug UART | `115200 8N1` TX/RX FIFO, button, RGB PWM LEDs, resets |
 | `0x1000_2000 – 0x1000_2FFF` | `4 KB` | SPI Flash Master | `16 MB` SPI flash (MultiBoot-safe regions) |
-| `0x1000_3000 – 0x1000_3FFF` | `4 KB` | I2C Master | Shared I2C bus |
+| `0x1000_3000 – 0x1000_3FFF` | `4 KB` | Audio Clock & I2C Master | Shared I2C bus (`WM8750` / `CH7301C` / EDID) and G2 audio DCM control |
+| `0x1000_4000 – 0x1000_4FFF` | `4 KB` | Audio I2S DMA Engine | `WM8750` stereo 16/24-bit I2S TX/RX + DDR2 DMA ring (`ARB_AUD` priority: `VID0 > VID1 > AUD > BLIT > DC > IC`) |
 | `0x1000_5000 – 0x1000_5FFF` | `4 KB` | Ethernet MAC + MDIO | `10/100/1000 Mbps` GMII/MII MAC (`Marvell 88E1119R`) |
 | `0x1000_6000 – 0x1000_7FFF` | `8 KB` | Display, 2D Blitter & HW Cursor | Dual `CH7301C` scanout (`DVI0`/`DVI1`), `FillRect`/`CopyRect`, `64x64` ARGB cursor |
 | `0x1000_8000 – 0x1000_8FFF` | `4 KB` | Crypto Accelerator | AES-GCM (`CRYPTO_CAP` advertises optional AES decrypt / ChaCha20 enabled for M7) |
@@ -25,6 +26,7 @@
 - Timer IRQ (`timer_irq`): `MTIME >= MTIMECMP` (`SYS_BASE + 0x10..0x1C`, 1 MHz microsecond tick -> BSD `hz = 100` or `250`)
 - External IRQs (`irq[15:0]`):
   - Bit `0`: GPIO Front Button (`gpio_btn_irq`)
+  - Bit `1`: Audio I2S DMA Half/Wrap/Underrun (`aud_irq`)
   - Bit `2`: Display VBlank / Blitter Done (`vga_irq`)
   - Bit `3`: ULPI USB Host (`usb_irq`)
   - Bit `4`: Ethernet MAC RX/TX (`eth_irq`)

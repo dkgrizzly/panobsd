@@ -95,6 +95,12 @@ file /usr/bin/uname
 mode 0755
 file /usr/bin/fbtest
 mode 0755
+file /usr/bin/audtest
+mode 0755
+file /usr/bin/mixer
+mode 0755
+file /usr/bin/fbhead
+mode 0755
 file /usr/sbin/dev_mkdb
 mode 0755
 
@@ -332,3 +338,13 @@ cdev /dev/ttyp3
 mode 0666
 major 4
 minor 3
+
+cdev /dev/dsp
+mode 0666
+major 22
+minor 0
+
+cdev /dev/mixer
+mode 0666
+major 22
+minor 1

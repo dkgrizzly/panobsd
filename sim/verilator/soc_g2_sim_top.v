@@ -28,7 +28,11 @@ module soc_g2_sim_top #(
     output wire       vid1_de,
     output wire [7:0] vid1_r,
     output wire [7:0] vid1_g,
-    output wire [7:0] vid1_b
+    output wire [7:0] vid1_b,
+    output wire       audio_bclk,
+    output wire       audio_daclrc,
+    output wire       audio_dacdat,
+    output wire       audio_adclrc
 );
 
     assign eth_rst_n = 1'b1;
@@ -77,7 +81,12 @@ module soc_g2_sim_top #(
     wire [1:0]  ddr2b_dqs_p, ddr2b_dqs_n;
 
     reg clk_25_div = 1'b0;
-    always @(posedge clk_50) clk_25_div <= ~clk_25_div;
+    reg clk_12m5   = 1'b0;
+    always @(posedge clk_50) begin
+        clk_25_div <= ~clk_25_div;
+        if (clk_25_div)
+            clk_12m5 <= ~clk_12m5;
+    end
 
     panovnc_soc #(
         .BOOT_INIT_HEX     (BOOT_INIT_HEX),
@@ -126,7 +135,12 @@ module soc_g2_sim_top #(
         .uart_rxd           (uart_rxd),
         .soft_reset_req     (soft_reset_req),
         .lpddr_rd_tap       (ddr2_rd_tap),
-        .audio_mclk_in      (clk_25_div),
+        .audio_mclk_in      (clk_12m5),
+        .audio_bclk         (audio_bclk),
+        .audio_daclrc       (audio_daclrc),
+        .audio_dacdat       (audio_dacdat),
+        .audio_adclrc       (audio_adclrc),
+        .audio_adcdat       (1'b0),
         .idt_sclk           (idt_sclk),
         .idt_data           (idt_data),
         .idt_strobe         (idt_strobe),
@@ -146,7 +160,7 @@ module soc_g2_sim_top #(
         .vid1_clk_prog_m    (vid1_clk_prog_m),
         .vid1_clk_prog_d    (vid1_clk_prog_d),
         .vid1_clk_prog_busy (1'b0),
-        .vid1_clk_locked    (1'b0),
+        .vid1_clk_locked    (1'b1),
         .vga_hsync          (vga_hsync),
         .vga_vsync          (vga_vsync),
         .vga_blank_n        (vga_blank_n),
