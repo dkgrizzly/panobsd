@@ -210,7 +210,7 @@ static void
 sd_bot_reset_recovery(int unit, struct sd_softc *sc)
 {
 	(void)ulpi_msc_ctrl_xfer(unit, 0x21u, 0xFFu, 0x0000u, sc->msc.iface, NULL, 0u);
-	sd_delay_us(50000u);
+	sd_delay_us(100000u);
 	sd_clear_halt(unit, sc->msc.ep_in, &sc->dt_in);
 	sd_clear_halt(unit, sc->msc.ep_out, &sc->dt_out);
 }
@@ -310,14 +310,24 @@ sd_rw_sectors(int unit, u_int32_t lba, u_int32_t count, void *buf, int dir_in)
 		cdb[8] = (u_int8_t)(chunk & 0xFFu);
 		cdb[9] = 0u;
 
-		for (attempt = 0; attempt < 2; attempt++) {
+		for (attempt = 0; attempt < 4; attempt++) {
 			rc = sd_bot_scsi_cmd(unit, sc, cdb, 10u, ptr,
 			    chunk * SECTSIZE, dir_in);
 			if (rc == 0)
 				break;
+			if (rc <= -100) {
+				u_int8_t sense[18];
+				u_int8_t cdb_rs[6] = { 0x03u, 0u, 0u, 0u, 18u, 0u };
+				(void)sd_bot_scsi_cmd(unit, sc, cdb_rs, 6u, sense, 18u, 1);
+			}
+			if (!sc->is_mock)
+				sd_delay_us(50000u);
 		}
-		if (rc < 0)
+		if (rc < 0) {
+			printf("sd%d: %s lba=%u cnt=%u failed (rc=%d)\n",
+			    unit, dir_in ? "read" : "write", cur, chunk, rc);
 			return -1;
+		}
 		cur += chunk;
 		ptr += chunk * SECTSIZE;
 		rem -= chunk;
