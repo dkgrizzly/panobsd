@@ -77,6 +77,8 @@ typedef struct {
     uint16_t tftp_port;
     char     tftp_kernel[64];
     char     tftp_ramdisk[64];
+    char     usb_kernel[64];
+    char     usb_ramdisk[64];
 } panoboot_cfg_t;
 
 void     panoboot_putc(char c);

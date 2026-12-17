@@ -10,9 +10,13 @@
 #include "net_boot.h"
 #include "fb_console.h"
 #include "usb_kbd.h"
+#include "usb_msc.h"
+#include "ffs_ro.h"
 #include "../rom/panovnc_regs.h"
 
 static panoboot_cfg_t g_cfg;
+static ffs_ro_t       g_usb_ffs;
+static int            g_usb_ffs_mounted = 0;
 static uint8_t        g_mac[6];
 static uint8_t        g_edid_raw[128];
 static int            g_edid_valid = 0;
@@ -112,6 +116,48 @@ static void load_config_from_spifs(void)
     }
 }
 
+static int usb_ffs_read_cb(uint32_t lba, uint32_t count, void *buf, void *ctx)
+{
+    (void)ctx;
+    return usb_msc_read_sectors(lba, count, buf);
+}
+
+static int usb_try_mount(int force_rescan)
+{
+    usb_kbd_init();
+    if (force_rescan || !usb_msc_is_ready()) {
+        if (force_rescan) {
+            g_usb_ffs_mounted = 0;
+            (void)usb_msc_rescan();
+        } else if (usb_msc_probe() != 0) {
+            (void)usb_msc_rescan();
+        }
+    }
+    if (!usb_msc_is_ready()) {
+        g_usb_ffs_mounted = 0;
+        return -1;
+    }
+    if (!g_usb_ffs_mounted) {
+        if (ffs_ro_mount(&g_usb_ffs, usb_ffs_read_cb, NULL) != 0)
+            return -2;
+        g_usb_ffs_mounted = 1;
+    }
+    return 0;
+}
+
+static void load_usb_boot_cfg_override(void)
+{
+    if (!g_usb_ffs_mounted)
+        return;
+    char text[1024];
+    uint32_t len = 0u;
+    if (ffs_ro_read_file(&g_usb_ffs, "/boot.cfg", (uint8_t *)text, sizeof(text) - 1u, &len) == 0) {
+        text[len] = '\0';
+        (void)boot_cfg_parse(&g_cfg, text, len);
+        panoboot_puts("USB /boot.cfg override loaded\n");
+    }
+}
+
 static int save_config_to_spifs(void)
 {
     char text[1024];
@@ -152,13 +198,37 @@ static int execute_boot(const char *src_override, uint32_t tftp_srv_override, ui
 {
     const char *src = (src_override && src_override[0]) ? src_override : g_cfg.boot_source;
     int use_tftp = (strcmp(src, "tftp") == 0);
+    int use_usb  = (strcmp(src, "usb") == 0);
 
     uint8_t  *stage = (uint8_t *)(uintptr_t)PANOBOOT_STAGE_ADDR;
     uint32_t  ksize = 0u;
     uint32_t  rd_sz = 0u;
     uint32_t  srv_ip = tftp_srv_override ? tftp_srv_override : g_cfg.tftp_server;
     uint16_t  port   = tftp_port_override ? tftp_port_override : g_cfg.tftp_port;
-    const char *kname = use_tftp ? g_cfg.tftp_kernel : g_cfg.kernel;
+    const char *kname = use_tftp ? g_cfg.tftp_kernel :
+                        (use_usb ? (g_cfg.usb_kernel[0] ? g_cfg.usb_kernel : "/vmunix") : g_cfg.kernel);
+
+    if (use_usb) {
+        if (usb_try_mount(0) != 0)
+            (void)usb_try_mount(1);
+        if (!g_usb_ffs_mounted) {
+            panoboot_puts("USB boot failed (no USB disk/FFSv1), falling back to spifs\n");
+            use_usb = 0;
+            kname = g_cfg.kernel;
+        } else {
+            panoboot_printf("Loading kernel usb:%s\n", kname);
+            int rc = ffs_ro_read_file(&g_usb_ffs, kname, stage, PANOBOOT_STAGE_MAX, &ksize);
+            if (rc != 0) {
+                panoboot_printf("USB kernel error %d (%s), falling back to spifs\n", rc, kname);
+                use_usb = 0;
+                kname = g_cfg.kernel;
+            } else if (g_cfg.usb_ramdisk[0] && strcmp(g_cfg.usb_ramdisk, "none") != 0) {
+                uint8_t *rd_dst = (uint8_t *)(uintptr_t)PANOBOOT_RAMDISK_ADDR;
+                if (ffs_ro_read_file(&g_usb_ffs, g_cfg.usb_ramdisk, rd_dst, PANOBOOT_RAMDISK_MAX, &rd_sz) != 0)
+                    rd_sz = 0u;
+            }
+        }
+    }
 
     if (use_tftp) {
         apply_static_or_dhcp_wait(3000u);
@@ -177,7 +247,7 @@ static int execute_boot(const char *src_override, uint32_t tftp_srv_override, ui
             if (net_tftp_get(srv_ip, port, g_cfg.tftp_ramdisk, rd_dst, PANOBOOT_RAMDISK_MAX, &rd_sz) != 0)
                 rd_sz = 0u;
         }
-    } else {
+    } else if (!use_usb) {
         panoboot_printf("Loading kernel spifs:%s\n", kname);
         int rc = spifs_read_file(kname, stage, PANOBOOT_STAGE_MAX, &ksize);
         if (rc != 0) {
@@ -277,6 +347,74 @@ static void cmd_cat(const char *path)
         panoboot_putc('\n');
 }
 
+static void cmd_usb(int argc, char *argv[])
+{
+    if (argc >= 2 && strcmp(argv[1], "rescan") == 0) {
+        int rc = usb_try_mount(1);
+        if (!usb_msc_is_ready()) {
+            panoboot_puts("usb rescan: no disk found\n");
+            return;
+        }
+        panoboot_printf("usb0: %s %s (%u MB, %u secs) ffs=%d\n",
+                        usb_msc_vendor(), usb_msc_product(),
+                        (unsigned)(usb_msc_total_sectors() / 2048u),
+                        (unsigned)usb_msc_total_sectors(),
+                        (rc == 0 && g_usb_ffs_mounted) ? 1 : 0);
+        return;
+    }
+    if (argc >= 2 && strcmp(argv[1], "ls") == 0) {
+        if (usb_try_mount(0) != 0) {
+            panoboot_puts("usb ls: USB FFS not mounted\n");
+            return;
+        }
+        ffs_dirent_t ents[24];
+        uint32_t cnt = 0u;
+        const char *p = (argc >= 3 && argv[2][0]) ? argv[2] : "/";
+        if (ffs_ro_list_dir(&g_usb_ffs, p, ents, 24u, &cnt) != 0) {
+            panoboot_printf("usb ls: cannot open %s\n", p);
+            return;
+        }
+        for (uint32_t i = 0u; i < cnt && i < 24u; i++) {
+            panoboot_printf("%s %8u %s\n", ents[i].is_dir ? "DIR " : "FILE",
+                            (unsigned)ents[i].size, ents[i].name);
+        }
+        return;
+    }
+    if (argc >= 2 && strcmp(argv[1], "cat") == 0) {
+        if (argc < 3 || !argv[2][0]) {
+            panoboot_puts("usage: usb cat <path>\n");
+            return;
+        }
+        if (usb_try_mount(0) != 0) {
+            panoboot_puts("usb cat: USB FFS not mounted\n");
+            return;
+        }
+        char buf[768];
+        uint32_t n = 0u;
+        if (ffs_ro_read_file(&g_usb_ffs, argv[2], (uint8_t *)buf, sizeof(buf) - 1u, &n) != 0) {
+            panoboot_printf("usb cat: cannot read %s\n", argv[2]);
+            return;
+        }
+        buf[n] = '\0';
+        panoboot_puts(buf);
+        if (n > 0u && buf[n - 1u] != '\n')
+            panoboot_putc('\n');
+        return;
+    }
+
+    (void)usb_try_mount(0);
+    if (!usb_msc_is_ready()) {
+        panoboot_puts("usb0: not present\n");
+        return;
+    }
+    panoboot_printf("usb0: %s %s (%u MB, %u secs) ffs=%d part_lba=%u\n",
+                    usb_msc_vendor(), usb_msc_product(),
+                    (unsigned)(usb_msc_total_sectors() / 2048u),
+                    (unsigned)usb_msc_total_sectors(),
+                    g_usb_ffs_mounted,
+                    (unsigned)(g_usb_ffs_mounted ? g_usb_ffs.part_lba : 0u));
+}
+
 static void parse_ip_port(const char *arg, uint32_t *ip_out, uint16_t *port_out)
 {
     char tmp[32];
@@ -306,8 +444,9 @@ void panoboot_run_cmd(const char *line_in)
     if (strcmp(argv[0], "help") == 0 || strcmp(argv[0], "?") == 0) {
         panoboot_puts(
             "Commands: help info ls [dir] cat <file> rm <file> format\n"
+            "          usb [rescan|ls [dir]|cat <file>]\n"
             "          set [k v] save net [dhcp|static ip mask gw] tftp <ip[:port]> <file> [spifs_dst]\n"
-            "          boot [spifs|tftp] reboot\n");
+            "          boot [spifs|tftp|usb] reboot\n");
     } else if (strcmp(argv[0], "info") == 0) {
         char sip[20], smask[20], sgw[20], stftp[20];
         uint32_t used = 0u, tot = 0u, bsz = 0u;
@@ -318,14 +457,18 @@ void panoboot_run_cmd(const char *line_in)
         pb_fmt_ipv4(net_boot_get_mask(), smask, sizeof(smask));
         pb_fmt_ipv4(net_boot_get_gw(), sgw, sizeof(sgw));
         pb_fmt_ipv4(g_cfg.tftp_server, stftp, sizeof(stftp));
-        panoboot_printf("PanoBoot M2 gw=%08x rdid=%06x spifs=%u/%u*%uB link=%d(%uM) kbd=%d\n"
-                        "ip=%s mask=%s gw=%s src=%s kernel=%s\n"
+        panoboot_printf("PanoBoot M2 gw=%08x rdid=%06x spifs=%u/%u*%uB link=%d(%uM) kbd=%d usb=%d(%uMB)\n"
+                        "ip=%s mask=%s gw=%s src=%s kernel=%s usb_kernel=%s usb_ramdisk=%s\n"
                         "tftp=%s:%u bootargs=\"%s\"\n",
                         (unsigned)REG_GW_VERSION, (unsigned)spi_flash_rdid(),
                         (unsigned)used, (unsigned)tot, (unsigned)bsz, link, (unsigned)mbps,
-                        usb_kbd_count(),
+                        usb_kbd_count(), g_usb_ffs_mounted,
+                        (unsigned)(usb_msc_is_ready() ? (usb_msc_total_sectors() / 2048u) : 0u),
                         sip, smask, sgw, g_cfg.boot_source, g_cfg.kernel,
+                        g_cfg.usb_kernel, g_cfg.usb_ramdisk,
                         stftp, (unsigned)g_cfg.tftp_port, g_cfg.bootargs);
+    } else if (strcmp(argv[0], "usb") == 0) {
+        cmd_usb(argc, argv);
     } else if (strcmp(argv[0], "ls") == 0) {
         cmd_ls(argc >= 2 ? argv[1] : "/boot");
     } else if (strcmp(argv[0], "cat") == 0) {
@@ -450,8 +593,11 @@ void panoboot_main(void)
     // Skip blocking 2.5s PHY wait and USB init when immediate SPIFS autoboot is requested (fast sim boot)
     int fast_autoboot = (g_cfg.autoboot && g_cfg.timeout == 0u && strcmp(g_cfg.boot_source, "spifs") == 0);
     int wait_ms = fast_autoboot ? 0 : 2500;
-    if (!fast_autoboot)
+    if (!fast_autoboot) {
         usb_kbd_init();
+        if (usb_try_mount(0) == 0)
+            load_usb_boot_cfg_override();
+    }
     net_boot_init(g_mac, &g_cfg, wait_ms);
     net_boot_set_con_cb(net_con_handler, net_con_post_handler);
 

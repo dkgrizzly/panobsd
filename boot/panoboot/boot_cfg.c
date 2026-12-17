@@ -69,6 +69,8 @@ void boot_cfg_defaults(panoboot_cfg_t *cfg)
     copy_str_safe(cfg->net_mode,     sizeof(cfg->net_mode),     "dhcp");
     copy_str_safe(cfg->tftp_kernel,  sizeof(cfg->tftp_kernel),  "vmunix");
     copy_str_safe(cfg->tftp_ramdisk, sizeof(cfg->tftp_ramdisk), "ramdisk.fs");
+    copy_str_safe(cfg->usb_kernel,   sizeof(cfg->usb_kernel),   "/vmunix");
+    copy_str_safe(cfg->usb_ramdisk,  sizeof(cfg->usb_ramdisk),  "none");
 }
 
 int boot_cfg_set_kv(panoboot_cfg_t *cfg, const char *key, const char *val)
@@ -81,7 +83,7 @@ int boot_cfg_set_kv(panoboot_cfg_t *cfg, const char *key, const char *val)
     } else if (strcmp(key, "autoboot") == 0) {
         cfg->autoboot = (uint8_t)((strtoul(val, NULL, 10) != 0ul) ? 1u : 0u);
     } else if (strcmp(key, "boot_source") == 0) {
-        if (strcmp(val, "spifs") != 0 && strcmp(val, "tftp") != 0)
+        if (strcmp(val, "spifs") != 0 && strcmp(val, "tftp") != 0 && strcmp(val, "usb") != 0)
             return -2;
         copy_str_safe(cfg->boot_source, sizeof(cfg->boot_source), val);
     } else if (strcmp(key, "kernel") == 0) {
@@ -128,6 +130,10 @@ int boot_cfg_set_kv(panoboot_cfg_t *cfg, const char *key, const char *val)
         copy_str_safe(cfg->tftp_kernel, sizeof(cfg->tftp_kernel), val);
     } else if (strcmp(key, "tftp_ramdisk") == 0) {
         copy_str_safe(cfg->tftp_ramdisk, sizeof(cfg->tftp_ramdisk), val);
+    } else if (strcmp(key, "usb_kernel") == 0) {
+        copy_str_safe(cfg->usb_kernel, sizeof(cfg->usb_kernel), val);
+    } else if (strcmp(key, "usb_ramdisk") == 0) {
+        copy_str_safe(cfg->usb_ramdisk, sizeof(cfg->usb_ramdisk), val);
     } else {
         return -1;
     }
@@ -206,7 +212,9 @@ int boot_cfg_serialize(const panoboot_cfg_t *cfg, char *out, uint32_t cap, uint3
         "tftp_server=%s\n"
         "tftp_port=%u\n"
         "tftp_kernel=%s\n"
-        "tftp_ramdisk=%s\n",
+        "tftp_ramdisk=%s\n"
+        "usb_kernel=%s\n"
+        "usb_ramdisk=%s\n",
         (unsigned)cfg->timeout,
         (unsigned)cfg->autoboot,
         cfg->boot_source,
@@ -217,7 +225,9 @@ int boot_cfg_serialize(const panoboot_cfg_t *cfg, char *out, uint32_t cap, uint3
         sip, smask, sgw, sdns, stftp,
         (unsigned)cfg->tftp_port,
         cfg->tftp_kernel,
-        cfg->tftp_ramdisk);
+        cfg->tftp_ramdisk,
+        cfg->usb_kernel,
+        cfg->usb_ramdisk);
     if (n < 0 || (uint32_t)n >= cap)
         return -2;
     if (out_len)

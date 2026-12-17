@@ -112,7 +112,7 @@ PV_GIT_REV     := $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo 00000
 PV_GIT_DIRTY   := $(shell git status --porcelain 2>/dev/null | grep -q . && echo 1 || echo 0)
 
 .PHONY: help check-tools check-licenses check-privacy rv32-check \
-        boot-rom panoboot mkspifs ufstool usb-root usb-root-full userland-full test-panoboot-host test-m2-verilator \
+        boot-rom panoboot mkspifs ufstool kernel-strip usb-root usb-root-full userland-full test-panoboot-host test-m2-verilator \
         test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator \
         test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 \
         test-m1-mmu test-m1-verilator test-panoflash soc-g2-synth soc-g2-bit \
@@ -248,6 +248,8 @@ PANOBOOT_SRCS := \
 	boot/panoboot/net_boot.c \
 	boot/panoboot/fb_console.c \
 	boot/panoboot/usb_kbd.c \
+	boot/panoboot/usb_msc.c \
+	boot/panoboot/ffs_ro.c \
 	boot/panoboot/panoboot_main.c \
 	boot/third_party/littlefs/lfs.c \
 	boot/third_party/littlefs/lfs_util.c
@@ -293,14 +295,14 @@ $(BUILD_DIR)/ufstool: $(BUILD_DIR) $(UFSTOOL_SRCS)
 
 ufstool: $(BUILD_DIR)/ufstool
 
-test-panoboot-host: $(BUILD_DIR) sim/test_panoboot_host.c $(PANOBOOT_HDRS)
+test-panoboot-host: $(BUILD_DIR) $(BUILD_DIR)/ramdisk.fs sim/test_panoboot_host.c $(PANOBOOT_HDRS)
 	gcc $(HOST_SAN_FLAGS) -O1 -Wall -Wextra -Werror \
 		-DPANOBOOT_HOST_TEST -DSPI_FLASH_HOST_MOCK -DPANOVNC_HOST_BOARD_HOOK \
 		-DLFS_CONFIG=lfs_config.h -Iboot/panoboot -Iboot/rom \
 		sim/test_panoboot_host.c \
 		boot/panoboot/libc_min.c boot/panoboot/elf_loader.c boot/panoboot/boot_cfg.c \
 		boot/panoboot/spi_flash.c boot/panoboot/spifs.c boot/panoboot/net_boot.c \
-		boot/panoboot/usb_kbd.c \
+		boot/panoboot/usb_kbd.c boot/panoboot/usb_msc.c boot/panoboot/ffs_ro.c \
 		boot/third_party/littlefs/lfs.c boot/third_party/littlefs/lfs_util.c \
 		-o $(BUILD_DIR)/test_panoboot_host
 	$(HOST_SAN_ENV) ./$(BUILD_DIR)/test_panoboot_host
@@ -356,7 +358,10 @@ ramdisk: $(BUILD_DIR)/ramdisk.fs
 userland-full: $(BUILD_DIR)
 	$(PYTHON) tools/build_userland_full.py
 
-usb-root-full: userland-full $(BUILD_DIR)/ufstool tools/mkusb_root.py
+kernel-strip: kernel
+	$(RV_PREFIX)strip -s -o $(BUILD_DIR)/vmunix.strip $(BUILD_DIR)/vmunix.elf
+
+usb-root-full: kernel-strip userland-full $(BUILD_DIR)/ufstool tools/mkusb_root.py
 	$(PYTHON) tools/mkusb_root.py \
 		--ufstool $(BUILD_DIR)/ufstool \
 		--manifest $(BUILD_DIR)/rootfs_full.manifest \

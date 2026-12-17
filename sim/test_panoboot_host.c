@@ -15,6 +15,8 @@
 #include "../boot/panoboot/spifs.h"
 #include "../boot/panoboot/net_boot.h"
 #include "../boot/panoboot/usb_kbd.h"
+#include "../boot/panoboot/usb_msc.h"
+#include "../boot/panoboot/ffs_ro.h"
 
 int panovnc_host_is_g2(void) { return 1; }
 
@@ -156,6 +158,9 @@ static void test_boot_cfg(void)
     panoboot_cfg_t cfg, parsed;
     boot_cfg_defaults(&cfg);
     assert(cfg.timeout == 3u && cfg.autoboot == 1u);
+    assert(boot_cfg_set_kv(&cfg, "boot_source", "usb") == 0);
+    assert(boot_cfg_set_kv(&cfg, "usb_kernel", "/vmunix.test") == 0);
+    assert(boot_cfg_set_kv(&cfg, "usb_ramdisk", "/rd.test") == 0);
     assert(boot_cfg_set_kv(&cfg, "boot_source", "tftp") == 0);
     assert(boot_cfg_set_kv(&cfg, "tftp_server", "192.0.2.10") == 0);
     assert(boot_cfg_set_kv(&cfg, "tftp_port", "6969") == 0);
@@ -169,9 +174,17 @@ static void test_boot_cfg(void)
     boot_cfg_defaults(&parsed);
     assert(boot_cfg_parse(&parsed, txt, tlen) == 0);
     assert(strcmp(parsed.boot_source, "tftp") == 0);
+    assert(strcmp(parsed.usb_kernel, "/vmunix.test") == 0);
+    assert(strcmp(parsed.usb_ramdisk, "/rd.test") == 0);
     assert(parsed.tftp_server == 0xC000020Au);
     assert(parsed.tftp_port == 6969u);
     assert(strcmp(parsed.bootargs, "console=uart0 root=md0 test=1") == 0);
+
+    const char *ovr = "boot_source=usb\nusb_kernel=/vmunix\nbootargs=console=ttyv0 root=sd0a\n";
+    assert(boot_cfg_parse(&parsed, ovr, (uint32_t)strlen(ovr)) == 0);
+    assert(strcmp(parsed.boot_source, "usb") == 0);
+    assert(strcmp(parsed.usb_kernel, "/vmunix") == 0);
+    assert(strcmp(parsed.bootargs, "console=ttyv0 root=sd0a") == 0);
     printf("PASS: test_boot_cfg\n");
 }
 
@@ -511,6 +524,96 @@ static void test_usb_kbd(void)
     printf("PASS: test_usb_kbd\n");
 }
 
+static int host_usb_read_cb(uint32_t lba, uint32_t count, void *buf, void *ctx)
+{
+    (void)ctx;
+    return usb_msc_read_sectors(lba, count, buf);
+}
+
+static uint8_t *slurp_file(const char *path, uint32_t *out_len)
+{
+    FILE *f = fopen(path, "rb");
+    assert(f != NULL);
+    assert(fseek(f, 0, SEEK_END) == 0);
+    long sz = ftell(f);
+    assert(sz > 0);
+    rewind(f);
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+    assert(buf != NULL);
+    assert(fread(buf, 1, (size_t)sz, f) == (size_t)sz);
+    fclose(f);
+    *out_len = (uint32_t)sz;
+    return buf;
+}
+
+static void verify_ffs_contents(const ffs_ro_t *fs, const uint8_t *rc_ref, uint32_t rc_len,
+                                const uint8_t *init_ref, uint32_t init_len)
+{
+    ffs_dirent_t ents[32];
+    uint32_t cnt = 0u;
+    assert(ffs_ro_list_dir(fs, "/", ents, 32u, &cnt) == 0);
+    int saw_sbin = 0, saw_etc = 0;
+    for (uint32_t i = 0u; i < cnt; i++) {
+        if (strcmp(ents[i].name, "sbin") == 0 && ents[i].is_dir) saw_sbin = 1;
+        if (strcmp(ents[i].name, "etc") == 0 && ents[i].is_dir)  saw_etc = 1;
+    }
+    assert(saw_sbin && saw_etc);
+
+    uint8_t *tmp = (uint8_t *)malloc(262144u);
+    assert(tmp != NULL);
+    uint32_t got = 0u;
+
+    assert(ffs_ro_read_file(fs, "/etc/rc", tmp, 262144u, &got) == 0);
+    assert(got == rc_len);
+    assert(memcmp(tmp, rc_ref, rc_len) == 0);
+
+    // /sbin/init (~86 KB) spans direct + single-indirect FFS blocks
+    assert(ffs_ro_read_file(fs, "/sbin/init", tmp, 262144u, &got) == 0);
+    assert(got == init_len);
+    assert(memcmp(tmp, init_ref, init_len) == 0);
+
+    assert(ffs_ro_read_file(fs, "/no/such/file", tmp, 262144u, &got) < 0);
+    free(tmp);
+}
+
+static void test_ffs_ro(void)
+{
+    uint32_t rd_len = 0u, rc_len = 0u, init_len = 0u;
+    uint8_t *rd_buf   = slurp_file("build/ramdisk.fs", &rd_len);
+    uint8_t *rc_ref   = slurp_file("userland/etc/rc", &rc_len);
+    uint8_t *init_ref = slurp_file("build/rootfs/sbin/init", &init_len);
+
+    // 1) Raw FFS partition (no MBR)
+    usb_msc_set_host_image(rd_buf, rd_len / 512u);
+    ffs_ro_t fs;
+    assert(ffs_ro_mount(&fs, host_usb_read_cb, NULL) == 0);
+    assert(fs.part_lba == 0u);
+    verify_ffs_contents(&fs, rc_ref, rc_len, init_ref, init_len);
+
+    // 2) MBR with partition 0 type 0xB7 at LBA 2048
+    uint32_t align = 2048u;
+    uint32_t mbr_secs = align + (rd_len / 512u);
+    uint8_t *mbr_img = (uint8_t *)calloc(mbr_secs, 512u);
+    assert(mbr_img != NULL);
+    mbr_img[446 + 4] = 0xB7u;
+    wr32le_h(mbr_img + 446 + 8, align);
+    wr32le_h(mbr_img + 446 + 12, rd_len / 512u);
+    mbr_img[510] = 0x55u;
+    mbr_img[511] = 0xAAu;
+    memcpy(mbr_img + (size_t)align * 512u, rd_buf, rd_len);
+
+    usb_msc_set_host_image(mbr_img, mbr_secs);
+    assert(ffs_ro_mount(&fs, host_usb_read_cb, NULL) == 0);
+    assert(fs.part_lba == align);
+    verify_ffs_contents(&fs, rc_ref, rc_len, init_ref, init_len);
+
+    free(mbr_img);
+    free(init_ref);
+    free(rc_ref);
+    free(rd_buf);
+    printf("PASS: test_ffs_ro\n");
+}
+
 int main(void)
 {
     test_boot_cfg();
@@ -518,6 +621,7 @@ int main(void)
     test_spifs_and_flash_prot();
     test_net_and_tftp();
     test_usb_kbd();
+    test_ffs_ro();
     printf("ALL PANOBOOT HOST TESTS PASS\n");
     return 0;
 }

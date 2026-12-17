@@ -852,6 +852,12 @@ def seed_rootfs_full() -> None:
     if more_help.exists():
         shutil.copy2(more_help, ROOTFS_FULL / "usr" / "share" / "misc" / "more.help")
 
+    vmunix_strip = BUILD / "vmunix.strip"
+    if vmunix_strip.exists():
+        vmunix_dst = ROOTFS_FULL / "vmunix"
+        shutil.copy2(vmunix_strip, vmunix_dst)
+        os.chmod(vmunix_dst, 0o755)
+
 
 def generate_manifest(out_manifest: Path) -> None:
     dev_lines: List[str] = []
