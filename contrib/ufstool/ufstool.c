@@ -768,7 +768,7 @@ int main (int argc, char **argv)
 
         /* Set size of filesystem. */
         /* TODO: set fssize and part_ofs from the partition */
-        mkfs_mediasize = kbytes * 1024;
+        mkfs_mediasize = (int64_t)kbytes * 1024;
         mkfs_fssize = mkfs_mediasize / 512;
 
         /* Set 4k block size, no fragments. */

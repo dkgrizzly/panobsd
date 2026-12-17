@@ -25,4 +25,5 @@ SPI flash is **not** used as a general-purpose runtime root filesystem. On G2 Re
 ## 3. Root Filesystem Progression
 - **M3 (`md0`)**: In-memory FFS ramdisk in DDR2 loaded by `panoboot` (or embedded for Verilator).
 - **M5 (`nfs`)**: Diskless BSD **NFSv2/v3** root filesystem over Gigabit Ethernet (`if_pano`).
-- **M6 (`sd0`)**: USB Mass Storage (`sd0a`) 4.4BSD FFS read/write root/usr/swap via ULPI USB 2.0 host.
+- **M6 (`sd0`)**: USB Mass Storage (`sd0`) `3700 MiB` 4-partition MBR layout via ULPI USB 2.0 host (`sd0a` `256 MiB` `/` FFS, `sd0b` `128 MiB` swap, `sd0c` `1536 MiB` `/home` FFS, `sd0d` `1779 MiB` `/usr` FFS).
+- **Init & Service Ordering (`rc.d`)**: NetBSD post-1.5 startup/shutdown framework using `/sbin/rcorder`, `/etc/rc.subr`, `/etc/rc`, `/etc/rc.shutdown`, `/etc/defaults/rc.conf`, `/etc/rc.conf`, and `/etc/rc.d/*.sh` (invoked in-process with `.sh` suffixes, and hooked into `shutdown`/`reboot`/`halt`).

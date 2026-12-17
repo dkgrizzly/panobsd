@@ -1,0 +1,397 @@
+#	PanoBSD NetBSD-style rc.subr (minimal fork, no chroot/rc_silent/backup_file)
+
+case "${_rc_subr_loaded:-}" in
+"")
+_rc_subr_loaded=":"
+
+: ${RC_PID:=$$}
+
+warn()
+{
+	echo "$0: WARNING: $*" >&2
+}
+
+err()
+{
+	local _exitval
+	_exitval=$1
+	shift
+	echo "$0: ERROR: $*" >&2
+	exit $_exitval
+}
+
+info()
+{
+	case "${rc_info:-NO}" in
+	[Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|[Oo][Nn]|1)
+		echo "$*"
+		;;
+	esac
+}
+
+debug()
+{
+	case "${rc_debug:-NO}" in
+	[Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|[Oo][Nn]|1)
+		echo "$0: DEBUG: $*" >&2
+		;;
+	esac
+}
+
+reverse_list()
+{
+	local _item
+	_revlist=""
+	for _item do
+		_revlist="$_item${_revlist:+ $_revlist}"
+	done
+}
+
+checkyesno()
+{
+	local _var _value
+	_var="$1"
+	eval "_value=\"\$$_var\""
+	debug "checkyesno: $_var is set to $_value."
+	case "$_value" in
+	[Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|[Oo][Nn]|1)
+		return 0
+		;;
+	[Nn][Oo]|[Ff][Aa][Ll][Ss][Ee]|[Oo][Ff][Ff]|0)
+		return 1
+		;;
+	*)
+		warn "\$$_var is not set properly - see rc.conf(5)."
+		return 1
+		;;
+	esac
+}
+
+load_rc_config()
+{
+	local _command
+	_command="$1"
+	case "$_command" in
+	"") err 3 'USAGE: load_rc_config name' ;;
+	esac
+	case "$_rc_conf_loaded" in
+	"")
+		if [ -r /etc/defaults/rc.conf ]; then
+			. /etc/defaults/rc.conf
+		fi
+		if [ -r /etc/rc.conf ]; then
+			. /etc/rc.conf
+		fi
+		_rc_conf_loaded=YES
+		;;
+	esac
+	if [ -r "/etc/rc.conf.d/$_command" ]; then
+		. "/etc/rc.conf.d/$_command"
+	fi
+}
+
+check_pidfile()
+{
+	local _pidfile _procname _pid _junk
+	_pidfile="$1"
+	_procname="$2"
+	case "$_pidfile" in
+	"") return 1 ;;
+	esac
+	[ -r "$_pidfile" ] || return 1
+	read _pid _junk < "$_pidfile"
+	case "$_pid" in
+	""|*[!0-9]*)
+		return 1
+		;;
+	esac
+	if /bin/kill -0 "$_pid" 2>/dev/null; then
+		echo "$_pid"
+		return 0
+	fi
+	return 1
+}
+
+wait_for_pids()
+{
+	local _pid _list _tries
+	_tries=0
+	while [ $# -gt 0 ]; do
+		_list=""
+		for _pid do
+			if /bin/kill -0 "$_pid" 2>/dev/null; then
+				_list="${_list}${_list:+ }$_pid"
+			fi
+		done
+		case "$_list" in
+		"") break ;;
+		esac
+		_tries=$((_tries + 1))
+		if [ "$_tries" -ge 10 ]; then
+			break
+		fi
+		/bin/sleep 1
+		set -- $_list
+	done
+}
+
+fstab_has_entries()
+{
+	local _line
+	[ -r /etc/fstab ] || return 1
+	while read _line; do
+		case "$_line" in
+		""|\#*) ;;
+		*) return 0 ;;
+		esac
+	done < /etc/fstab
+	return 1
+}
+
+fstab_has_mount()
+{
+	local _want _dev _mp _vfstype _rest
+	_want="$1"
+	[ -r /etc/fstab ] || return 1
+	while read _dev _mp _vfstype _rest; do
+		case "$_dev" in
+		""|\#*) continue ;;
+		esac
+		if [ "$_mp" = "$_want" ]; then
+			return 0
+		fi
+	done < /etc/fstab
+	return 1
+}
+
+run_rc_script()
+{
+	local _file _arg
+	_file="$1"
+	_arg="$2"
+	case "$_file" in
+	"") err 3 'USAGE: run_rc_script file arg' ;;
+	esac
+	case "$_arg" in
+	"") err 3 'USAGE: run_rc_script file arg' ;;
+	esac
+
+	unset name rcvar command command_args command_interpreter
+	unset pidfile procname extra_commands
+	unset start_cmd stop_cmd restart_cmd status_cmd reload_cmd
+	unset start_precmd start_postcmd stop_precmd stop_postcmd
+	unset reload_precmd reload_postcmd
+	unset required_files required_dirs required_vars
+	unset sig_stop sig_reload
+
+	debug "run_rc_script: evaluating $_file ($_arg)"
+	case "$_file" in
+	*.sh)
+		set -- "$_arg"
+		. "$_file"
+		;;
+	*)
+		if [ -x "$_file" ]; then
+			( set -- "$_arg"; . "$_file" )
+		fi
+		;;
+	esac
+}
+
+_rc_run_hook()
+{
+	local _hook
+	eval "_hook=\"\$$1\""
+	case "$_hook" in
+	"") return 0 ;;
+	esac
+	eval "$_hook"
+	return $?
+}
+
+run_rc_command()
+{
+	local rc_arg _rc_force _rc_fast _rc_cmd _rc_pid
+	local _f _d _v _val _flags _cmd _sig _ret
+
+	rc_arg="$1"
+	case "$name" in
+	"") err 3 'run_rc_command: $name is not set.' ;;
+	esac
+
+	_rc_force=""
+	_rc_fast=""
+	case "$rc_arg" in
+	fast*)
+		_rc_fast=yes
+		rc_arg="${rc_arg#fast}"
+		;;
+	force*)
+		_rc_force=yes
+		rc_arg="${rc_arg#force}"
+		;;
+	one*)
+		_rc_force=yes
+		rc_arg="${rc_arg#one}"
+		;;
+	esac
+
+	case "$rc_arg" in
+	"") return 1 ;;
+	rcvar)
+		echo "# $name"
+		case "$rcvar" in
+		"") ;;
+		*)
+			eval "_val=\"\$$rcvar\""
+			echo "\$$rcvar=${_val:-NO}"
+			;;
+		esac
+		return 0
+		;;
+	esac
+
+	_rc_cmd=""
+	case " start stop restart status ${extra_commands} " in
+	*" $rc_arg "*)
+		_rc_cmd="$rc_arg"
+		;;
+	esac
+	case "$_rc_cmd" in
+	"")
+		warn "unknown command '$rc_arg' for $name"
+		return 1
+		;;
+	esac
+
+	case "$_rc_force:$rcvar" in
+	:*)
+		case "$rcvar" in
+		"") ;;
+		*)
+			if ! checkyesno "$rcvar"; then
+				return 0
+			fi
+			;;
+		esac
+		;;
+	esac
+
+	case "$rc_arg" in
+	start)
+		for _v in $required_vars; do
+			eval "_val=\"\$$_v\""
+			case "$_val" in
+			"")
+				warn "\$$_v is not set - $name not started."
+				return 1
+				;;
+			esac
+		done
+		for _d in $required_dirs; do
+			if [ ! -d "$_d" ]; then
+				warn "$_d is not a directory - $name not started."
+				return 1
+			fi
+		done
+		for _f in $required_files; do
+			if [ ! -r "$_f" ]; then
+				warn "$_f is not readable - $name not started."
+				return 1
+			fi
+		done
+		;;
+	esac
+
+	eval "_cmd=\"\$${rc_arg}_cmd\""
+	case "$_cmd" in
+	"") ;;
+	*)
+		_rc_run_hook "${rc_arg}_precmd" || return $?
+		eval "$_cmd"
+		_ret=$?
+		if [ $_ret -eq 0 ]; then
+			_rc_run_hook "${rc_arg}_postcmd"
+			_ret=$?
+		fi
+		return $_ret
+		;;
+	esac
+
+	case "$rc_arg" in
+	start)
+		case "$_rc_fast:$pidfile" in
+		:?*)
+			_rc_pid=`check_pidfile "$pidfile" "$command"`
+			case "$_rc_pid" in
+			"") ;;
+			*)
+				warn "$name already running? (pid=$_rc_pid)."
+				return 0
+				;;
+			esac
+			;;
+		esac
+		case "$command" in
+		"") return 0 ;;
+		esac
+		[ -x "$command" ] || return 0
+		_rc_run_hook start_precmd || return $?
+		eval "_flags=\"\$${name}_flags\""
+		info "Starting $name."
+		$command $_flags $command_args
+		_ret=$?
+		if [ $_ret -eq 0 ]; then
+			_rc_run_hook start_postcmd
+			_ret=$?
+		fi
+		return $_ret
+		;;
+	stop)
+		case "$pidfile" in
+		"") _rc_pid="" ;;
+		*) _rc_pid=`check_pidfile "$pidfile" "$command"` ;;
+		esac
+		case "$_rc_pid" in
+		"") return 0 ;;
+		esac
+		_rc_run_hook stop_precmd || return $?
+		info "Stopping $name."
+		_sig="${sig_stop:-TERM}"
+		/bin/kill "-$_sig" $_rc_pid 2>/dev/null
+		wait_for_pids $_rc_pid
+		case "$pidfile" in
+		"") ;;
+		*) /bin/rm -f "$pidfile" ;;
+		esac
+		_rc_run_hook stop_postcmd
+		return $?
+		;;
+	restart)
+		run_rc_command "${_rc_force:+force}stop"
+		run_rc_command "${_rc_force:+force}start"
+		return $?
+		;;
+	status)
+		case "$pidfile" in
+		"") ;;
+		*)
+			_rc_pid=`check_pidfile "$pidfile" "$command"`
+			case "$_rc_pid" in
+			"") ;;
+			*)
+				echo "$name is running as pid $_rc_pid."
+				return 0
+				;;
+			esac
+			;;
+		esac
+		echo "$name is not running."
+		return 1
+		;;
+	esac
+	return 0
+}
+
+;;
+esac

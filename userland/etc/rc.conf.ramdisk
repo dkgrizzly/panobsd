@@ -1,0 +1,7 @@
+# PanoBSD rc.conf (ramdisk md0 configuration; bootargs can enable dhcp/telnetd)
+
+rc_configured=YES
+hostname="panobsd"
+
+dhclient=NO
+telnetd=NO

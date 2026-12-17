@@ -158,20 +158,34 @@ main(argc, argv)
 	rval = 0;
 	switch (argc) {
 	case 0:
-		if (all)
+		if (all) {
+			if ((mntsize = getmntinfo(&mntbuf, MNT_NOWAIT)) < 0)
+				mntsize = 0;
 			while ((fs = getfsent()) != NULL) {
+				int already = 0;
 				if (BADTYPE(fs->fs_type))
 					continue;
 				if (checkvfsname(fs->fs_vfstype, vfslist))
 					continue;
 				if (hasopt(fs->fs_mntops, "noauto"))
 					continue;
+				if (!(init_flags & MNT_UPDATE)) {
+					for (i = 0; i < mntsize; i++) {
+						if (strcmp(mntbuf[i].f_mntonname,
+						    fs->fs_file) == 0) {
+							already = 1;
+							break;
+						}
+					}
+					if (already)
+						continue;
+				}
 				if (mountfs(fs->fs_vfstype, fs->fs_spec,
 				    fs->fs_file, init_flags, options,
 				    fs->fs_mntops))
 					rval = 1;
 			}
-		else {
+		} else {
 			if ((mntsize = getmntinfo(&mntbuf, MNT_NOWAIT)) == 0)
 				err(1, "getmntinfo");
 			for (i = 0; i < mntsize; i++) {
@@ -336,7 +350,7 @@ mountfs(vfstype, spec, name, flags, options, mntopts)
 		free(optbuf);
 		return (1);
 	case 0:					/* Child. */
-		if (strcmp(vfstype, "ufs") == 0)
+		if (strcmp(vfstype, "ufs") == 0 || strcmp(vfstype, "ffs") == 0)
 			exit(mount_ufs(argc, (char * const *) argv));
 
 		/* Go find an executable. */

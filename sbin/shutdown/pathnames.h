@@ -38,4 +38,5 @@
 #define	_PATH_FASTBOOT	"/fastboot"
 #define	_PATH_HALT	"/sbin/halt"
 #define	_PATH_REBOOT	"/sbin/reboot"
+#define	_PATH_RCSHUTDOWN "/etc/rc.shutdown"
 #define	_PATH_WALL	"/usr/bin/wall"

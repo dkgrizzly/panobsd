@@ -349,18 +349,27 @@ test-m2-verilator: boot-rom $(BUILD_DIR)/flash_m2_sim.hex sim/verilator/soc_g2_s
 		sim/verilator/tb_soc_m2_boot.cpp
 	./obj_dir/m2_boot/Vsoc_g2_sim_top
 
-.PHONY: kernel userland ramdisk test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator
+test-rcorder-host: $(BUILD_DIR) sim/test_rcorder_host.c sbin/rcorder/rcorder.c
+	gcc -std=gnu99 -O1 -Wall -Wextra -Werror $(HOST_SAN_FLAGS) -DRCORDER_NO_MAIN \
+		sim/test_rcorder_host.c sbin/rcorder/rcorder.c -o $(BUILD_DIR)/test_rcorder_host
+	$(HOST_SAN_ENV) ./$(BUILD_DIR)/test_rcorder_host
+
+.PHONY: kernel userland ramdisk test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-rcorder-host
 kernel: $(BUILD_DIR)
 	$(MAKE) -f sys/riscv/conf/kernel.mk TOPDIR=$(CURDIR) KBUILD=$(CURDIR)/$(BUILD_DIR)/kernel RVPREFIX=$(RV_PREFIX)
 
 userland: $(BUILD_DIR)
 	$(MAKE) -f userland/userland.mk TOPDIR=$(CURDIR) UBUILD=$(CURDIR)/$(BUILD_DIR)/userland RVPREFIX=$(RV_PREFIX)
 
-$(BUILD_DIR)/ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool userland userland/ramdisk.manifest userland/etc/rc userland/etc/fstab userland/etc/ttys userland/etc/passwd userland/etc/group userland/etc/profile userland/etc/termcap userland/etc/hosts userland/etc/protocols userland/etc/services
-	@mkdir -p $(BUILD_DIR)/rootfs/etc $(BUILD_DIR)/rootfs/var/run $(BUILD_DIR)/rootfs/var/log
+$(BUILD_DIR)/ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool userland userland/ramdisk.manifest $(wildcard userland/etc/*) $(wildcard userland/etc/defaults/*) $(wildcard userland/etc/rc.d/*.sh)
+	@mkdir -p $(BUILD_DIR)/rootfs/etc/defaults $(BUILD_DIR)/rootfs/etc/rc.d $(BUILD_DIR)/rootfs/var/run $(BUILD_DIR)/rootfs/var/log
 	: > $(BUILD_DIR)/rootfs/var/run/utmp
 	: > $(BUILD_DIR)/rootfs/var/log/wtmp
-	cp userland/etc/rc userland/etc/fstab userland/etc/ttys userland/etc/passwd userland/etc/group userland/etc/profile userland/etc/termcap userland/etc/hosts userland/etc/protocols userland/etc/services $(BUILD_DIR)/rootfs/etc/
+	cp userland/etc/rc userland/etc/rc.shutdown userland/etc/rc.subr userland/etc/fstab userland/etc/ttys userland/etc/passwd userland/etc/group userland/etc/profile userland/etc/termcap userland/etc/hosts userland/etc/protocols userland/etc/services $(BUILD_DIR)/rootfs/etc/
+	cp userland/etc/rc.conf.ramdisk $(BUILD_DIR)/rootfs/etc/rc.conf
+	cp userland/etc/defaults/rc.conf $(BUILD_DIR)/rootfs/etc/defaults/rc.conf
+	cp userland/etc/rc.d/*.sh $(BUILD_DIR)/rootfs/etc/rc.d/
+	chmod 0755 $(BUILD_DIR)/rootfs/etc/rc $(BUILD_DIR)/rootfs/etc/rc.shutdown $(BUILD_DIR)/rootfs/etc/rc.d/*.sh
 	rm -f $@
 	$(BUILD_DIR)/ufstool --new --size=3072 --manifest=userland/ramdisk.manifest $@ $(BUILD_DIR)/rootfs
 	$(BUILD_DIR)/ufstool --check $@
@@ -379,8 +388,10 @@ usb-root-full: kernel-strip userland-full $(BUILD_DIR)/ufstool tools/mkusb_root.
 		--manifest $(BUILD_DIR)/rootfs_full.manifest \
 		--rootfs $(BUILD_DIR)/rootfs_full \
 		--output $(BUILD_DIR)/panobsd_usb.img \
+		--total-mb 3700 \
 		--root-mb 256 \
-		--swap-mb 128
+		--swap-mb 128 \
+		--home-mb 1536
 
 usb-root: usb-root-full
 
@@ -397,7 +408,7 @@ $(BUILD_DIR)/flash_m3_shell.hex: kernel $(BUILD_DIR)/panoboot.ptfw $(BUILD_DIR)/
 
 test-m3-shell-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m3_shell.cpp
 	@mkdir -p obj_dir/m3_shell
-	$(VERILATOR) --cc --exe --build -j 4 -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+	$(VERILATOR) --cc --exe --build -j 4 -CFLAGS "-O2" -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
 		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
 		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
 		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
@@ -411,7 +422,7 @@ test-m3-shell-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/
 
 test-m4-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m4_fb_hid.cpp
 	@mkdir -p obj_dir/m4_fb_hid
-	$(VERILATOR) --cc --exe --build -j 4 -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+	$(VERILATOR) --cc --exe --build -j 4 -CFLAGS "-O2" -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
 		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
 		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
 		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
@@ -425,7 +436,7 @@ test-m4-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2
 
 test-m5-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m5_net.cpp
 	@mkdir -p obj_dir/m5_net
-	$(VERILATOR) --cc --exe --build -j 4 -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+	$(VERILATOR) --cc --exe --build -j 4 -CFLAGS "-O2" -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
 		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
 		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
 		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
@@ -439,7 +450,7 @@ test-m5-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2
 
 test-m6-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m6_sd_ffs.cpp
 	@mkdir -p obj_dir/m6_sd_ffs
-	$(VERILATOR) --cc --exe --build -j 4 -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+	$(VERILATOR) --cc --exe --build -j 4 -CFLAGS "-O2" -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
 		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
 		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
 		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \

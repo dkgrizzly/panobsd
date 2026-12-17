@@ -45,6 +45,7 @@ static char sccsid[] = "@(#)shutdown.c	8.4 (Berkeley) 4/28/95";
 #include <sys/time.h>
 #include <sys/resource.h>
 #include <sys/syslog.h>
+#include <sys/wait.h>
 
 #include <ctype.h>
 #include <fcntl.h>
@@ -89,6 +90,7 @@ static char *nosync, *whom, mbuf[BUFSIZ];
 void badtime __P((void));
 void die_you_gravy_sucking_pig_dog __P((void));
 void doitfast __P((void));
+void dorcshutdown __P((void));
 void finish __P((int));
 void getoffset __P((char *));
 void loop __P((void));
@@ -332,6 +334,8 @@ die_you_gravy_sucking_pig_dog()
 		(void)printf("\rbut you'll have to do it yourself\r\n");
 		finish(0);
 	}
+	if (nosync == NULL)
+		dorcshutdown();
 	if (dofast)
 		doitfast();
 #ifdef DEBUG
@@ -358,6 +362,27 @@ die_you_gravy_sucking_pig_dog()
 	(void)kill(1, SIGTERM);		/* to single user */
 #endif
 	finish(0);
+}
+
+void
+dorcshutdown()
+{
+	pid_t pid;
+	int status;
+	char *argv[3];
+
+	if (access(_PATH_RCSHUTDOWN, R_OK) != 0)
+		return;
+	pid = fork();
+	if (pid == 0) {
+		argv[0] = "sh";
+		argv[1] = _PATH_RCSHUTDOWN;
+		argv[2] = NULL;
+		execv(_PATH_BSHELL, argv);
+		_exit(1);
+	}
+	if (pid > 0)
+		(void)waitpid(pid, &status, 0);
 }
 
 #define	ATOI2(p)	(p[0] - '0') * 10 + (p[1] - '0'); p += 2;

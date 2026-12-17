@@ -1,0 +1,40 @@
+#!/bin/sh
+# PanoBSD system shutdown script (NetBSD post-1.5 style rc.d)
+
+HOME=/
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin
+export HOME PATH
+
+. /etc/rc.subr
+
+load_rc_config rc.shutdown
+
+if ! checkyesno do_rcshutdown; then
+	exit 0
+fi
+
+_rcshutdown_watchdog=""
+case "$rcshutdown_timeout" in
+""|*[!0-9]*) ;;
+*)
+	(
+		/bin/sleep "$rcshutdown_timeout"
+		echo "rc.shutdown: timeout (${rcshutdown_timeout}s) expired." >&2
+		/bin/kill -TERM $$ 2>/dev/null
+	) &
+	_rcshutdown_watchdog=$!
+	;;
+esac
+
+_rc_scripts=`/sbin/rcorder -k shutdown /etc/rc.d/*.sh`
+reverse_list $_rc_scripts
+for _rc_elem in $_revlist; do
+	run_rc_script "$_rc_elem" stop
+done
+
+case "$_rcshutdown_watchdog" in
+"") ;;
+*) /bin/kill "$_rcshutdown_watchdog" 2>/dev/null ;;
+esac
+
+exit 0

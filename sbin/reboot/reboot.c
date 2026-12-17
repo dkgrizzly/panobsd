@@ -42,6 +42,8 @@ static char sccsid[] = "@(#)reboot.c	8.1 (Berkeley) 6/5/93";
 #endif /* not lint */
 
 #include <sys/reboot.h>
+#include <sys/wait.h>
+#include <paths.h>
 #include <signal.h>
 #include <pwd.h>
 #include <errno.h>
@@ -97,6 +99,22 @@ main(argc, argv)
 	if (qflag) {
 		reboot(howto);
 		err("%s", strerror(errno));
+	}
+
+	if (!lflag && !nflag && access("/etc/rc.shutdown", R_OK) == 0) {
+		pid_t rcpid;
+		int rcst;
+		rcpid = fork();
+		if (rcpid == 0) {
+			char *rcargv[3];
+			rcargv[0] = "sh";
+			rcargv[1] = "/etc/rc.shutdown";
+			rcargv[2] = NULL;
+			execv(_PATH_BSHELL, rcargv);
+			_exit(1);
+		}
+		if (rcpid > 0)
+			(void)waitpid(rcpid, &rcst, 0);
 	}
 
 	/* Log the reboot. */

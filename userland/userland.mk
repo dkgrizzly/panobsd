@@ -403,7 +403,14 @@ $(eval $(call PROG_RULE,sbin/swapon,sbin/swapon/swapon.c))
 $(eval $(call PROG_RULE,usr/bin/sdtest,userland/sdtest.c))
 $(eval $(call PROG_RULE,usr/bin/bootargs,userland/bootargs.c))
 $(eval $(call PROG_RULE,sbin/fdisk,userland/fdisk.c))
+$(eval $(call PROG_RULE,sbin/rcorder,sbin/rcorder/rcorder.c))
 $(eval $(call PROG_RULE,bin/test,bin/test/test.c bin/test/operators.c))
+
+$(ROOTFS)/bin/[: $(ROOTFS)/bin/test
+	@ln -f $< $@
+
+$(ROOTFS)/sbin/halt: $(ROOTFS)/sbin/reboot
+	@ln -f $< $@
 $(eval $(call PROG_RULE,usr/sbin/dev_mkdb,usr.sbin/dev_mkdb/dev_mkdb.c))
 
 $(ROOTFS)/sbin/fsck: $(TOPDIR)/userland/fsck.sh
@@ -513,11 +520,14 @@ USERLAND_BINS := \
 	$(ROOTFS)/sbin/fsck_ffs \
 	$(ROOTFS)/sbin/fsck \
 	$(ROOTFS)/sbin/fdisk \
+	$(ROOTFS)/sbin/rcorder \
+	$(ROOTFS)/sbin/halt \
 	$(ROOTFS)/sbin/swapon \
 	$(ROOTFS)/usr/bin/sdtest \
 	$(ROOTFS)/usr/bin/bootargs \
 	$(ROOTFS)/usr/sbin/dev_mkdb \
-	$(ROOTFS)/bin/test
+	$(ROOTFS)/bin/test \
+	$(ROOTFS)/bin/[
 
 .PHONY: all libc userland clean-userland
 all: userland

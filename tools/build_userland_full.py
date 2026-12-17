@@ -85,6 +85,7 @@ PROTECTED_BINS = {
     "/bin/stty",
     "/bin/sync",
     "/bin/test",
+    "/bin/[",
     "/sbin/dhclient",
     "/sbin/fdisk",
     "/sbin/fsck",
@@ -95,6 +96,7 @@ PROTECTED_BINS = {
     "/sbin/mount_nfs",
     "/sbin/newfs",
     "/sbin/ping",
+    "/sbin/rcorder",
     "/sbin/reboot",
     "/sbin/route",
     "/sbin/swapon",
@@ -921,7 +923,8 @@ def seed_rootfs_full() -> None:
 
     for rel in [
         "bin", "sbin", "usr/bin", "usr/sbin", "usr/libexec", "usr/games",
-        "usr/share/misc", "etc", "dev", "var/run", "var/log", "mnt",
+        "usr/share/misc", "etc", "etc/defaults", "etc/rc.d", "dev",
+        "var/run", "var/log", "mnt", "home",
     ]:
         (ROOTFS_FULL / rel).mkdir(parents=True, exist_ok=True)
     tmp_dir = ROOTFS_FULL / "tmp"
@@ -933,12 +936,20 @@ def seed_rootfs_full() -> None:
         fp.write_bytes(b"")
         os.chmod(fp, 0o644)
 
-    for fn in os.listdir(ROOT / "userland" / "etc"):
-        src = ROOT / "userland" / "etc" / fn
-        if src.is_file():
-            dst = ROOTFS_FULL / "etc" / fn
+    etc_src_root = ROOT / "userland" / "etc"
+    for cur, _, files in os.walk(etc_src_root):
+        cur_p = Path(cur)
+        rel_sub = cur_p.relative_to(etc_src_root)
+        dst_dir = ROOTFS_FULL / "etc" / rel_sub
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for fn in files:
+            if rel_sub == Path(".") and fn == "rc.conf.ramdisk":
+                continue
+            src = cur_p / fn
+            dst = dst_dir / fn
             shutil.copy2(src, dst)
-            os.chmod(dst, 0o755 if fn == "rc" else 0o644)
+            is_exec = fn in ("rc", "rc.shutdown") or (rel_sub == Path("rc.d") and fn.endswith(".sh"))
+            os.chmod(dst, 0o755 if is_exec else 0o644)
 
     shutil.copy2(ROOT / "userland" / "etc" / "termcap", ROOTFS_FULL / "usr" / "share" / "misc" / "termcap")
     more_help = ROOT / "usr.bin" / "more" / "more.help"

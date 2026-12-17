@@ -1,46 +1,23 @@
 #!/bin/sh
+# PanoBSD system startup script (NetBSD post-1.5 style rc.d)
+
 HOME=/
-PATH=/sbin:/bin:/usr/sbin:/usr/bin
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin
 export HOME PATH
 
-rootdev=""
-for tok in `/sbin/mount`; do
-	rootdev="$tok"
-	break
+. /etc/rc.subr
+
+load_rc_config rc
+
+if ! checkyesno rc_configured; then
+	echo "/etc/rc.conf is not configured. Multiuser boot aborted."
+	exit 1
+fi
+
+_rc_scripts=`/sbin/rcorder -s nostart /etc/rc.d/*.sh`
+for _rc_elem in $_rc_scripts; do
+	run_rc_script "$_rc_elem" start
 done
-case "$rootdev" in
-/dev/sd0a) /sbin/fsck_ffs -p /dev/rsd0a ;;
-/dev/sd0b) /sbin/fsck_ffs -p /dev/rsd0b ;;
-/dev/sd0c) /sbin/fsck_ffs -p /dev/rsd0c ;;
-/dev/sd0d) /sbin/fsck_ffs -p /dev/rsd0d ;;
-/dev/sd0)  /sbin/fsck_ffs -p /dev/rsd0 ;;
-esac
-/sbin/mount -u -w /
-/bin/cp /dev/null /var/run/utmp
-if /bin/test ! -f /var/log/wtmp; then
-	/bin/cp /dev/null /var/log/wtmp
-fi
-if /bin/test -x /usr/sbin/dev_mkdb; then
-	/usr/sbin/dev_mkdb
-fi
-
-/sbin/ifconfig lo0 127.0.0.1 up
-
-bargs=`/usr/bin/bootargs`
-case " $bargs " in
-*" dhcp=1 "*)
-	/sbin/dhclient pano0
-	;;
-esac
-case " $bargs " in
-*" telnetd=1 "*)
-	/usr/libexec/telnetd &
-	;;
-esac
-
-if /bin/test -f /etc/rc.local; then
-	. /etc/rc.local
-fi
 
 echo "PanoBSD /etc/rc complete"
 exit 0
