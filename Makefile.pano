@@ -347,7 +347,9 @@ userland: $(BUILD_DIR)
 	$(MAKE) -f userland/userland.mk TOPDIR=$(CURDIR) UBUILD=$(CURDIR)/$(BUILD_DIR)/userland RVPREFIX=$(RV_PREFIX)
 
 $(BUILD_DIR)/ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool userland userland/ramdisk.manifest userland/etc/rc userland/etc/fstab userland/etc/ttys userland/etc/passwd userland/etc/group userland/etc/profile userland/etc/termcap userland/etc/hosts userland/etc/protocols userland/etc/services
-	@mkdir -p $(BUILD_DIR)/rootfs/etc
+	@mkdir -p $(BUILD_DIR)/rootfs/etc $(BUILD_DIR)/rootfs/var/run $(BUILD_DIR)/rootfs/var/log
+	: > $(BUILD_DIR)/rootfs/var/run/utmp
+	: > $(BUILD_DIR)/rootfs/var/log/wtmp
 	cp userland/etc/rc userland/etc/fstab userland/etc/ttys userland/etc/passwd userland/etc/group userland/etc/profile userland/etc/termcap userland/etc/hosts userland/etc/protocols userland/etc/services $(BUILD_DIR)/rootfs/etc/
 	rm -f $@
 	$(BUILD_DIR)/ufstool --new --size=2560 --manifest=userland/ramdisk.manifest $@ $(BUILD_DIR)/rootfs

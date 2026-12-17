@@ -840,6 +840,11 @@ def seed_rootfs_full() -> None:
     tmp_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(tmp_dir, 0o1777)
 
+    for rel_file in ("var/run/utmp", "var/log/wtmp"):
+        fp = ROOTFS_FULL / rel_file
+        fp.write_bytes(b"")
+        os.chmod(fp, 0o644)
+
     for fn in os.listdir(ROOT / "userland" / "etc"):
         src = ROOT / "userland" / "etc" / fn
         if src.is_file():

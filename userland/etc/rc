@@ -16,6 +16,10 @@ case "$rootdev" in
 /dev/sd0)  /sbin/fsck_ffs -p /dev/rsd0 ;;
 esac
 /sbin/mount -u -w /
+/bin/cp /dev/null /var/run/utmp
+if /bin/test ! -f /var/log/wtmp; then
+	/bin/cp /dev/null /var/log/wtmp
+fi
 
 /sbin/ifconfig lo0 127.0.0.1 up
 

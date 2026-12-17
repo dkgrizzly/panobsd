@@ -35,7 +35,6 @@ mmrw(dev_t dev, struct uio *uio, int flags)
     struct iovec *iov;
     int error = 0;
     caddr_t zbuf = NULL;
-    extern char _etext[];
 
     while (uio->uio_resid > 0 && error == 0) {
         iov = uio->uio_iov;
@@ -50,7 +49,8 @@ mmrw(dev_t dev, struct uio *uio, int flags)
         case 0: /* /dev/mem */
             v = (u_long)uio->uio_offset;
             c = iov->iov_len;
-            if (v < DRAM_PHYS_BASE || v + c > DRAM_PHYS_BASE + ctob(physmem))
+            if (v < DRAM_PHYS_BASE || v + c < v ||
+                v + c > DRAM_PHYS_BASE + ctob(physmem))
                 return EFAULT;
             v = PHYS_TO_KSEG0(v);
             error = uiomove((caddr_t)v, (int)c, uio);
@@ -59,8 +59,11 @@ mmrw(dev_t dev, struct uio *uio, int flags)
         case 1: /* /dev/kmem */
             v = (u_long)uio->uio_offset;
             c = iov->iov_len;
-            if ((v >= KSEG0_BASE && v + c <= (u_long)_etext) ||
-                (v >= VM_MIN_KERNEL_ADDRESS &&
+            if ((v >= KSEG0_BASE && v + c >= v &&
+                 v + c <= KSEG0_BASE + ctob(physmem)) ||
+                (v >= KSEG1_MEM_BASE && v + c >= v &&
+                 v + c <= KSEG1_MEM_BASE + ctob(physmem)) ||
+                (v >= VM_MIN_KERNEL_ADDRESS && v + c >= v &&
                  kernacc((caddr_t)v, c, uio->uio_rw == UIO_READ ? B_READ : B_WRITE))) {
                 error = uiomove((caddr_t)v, (int)c, uio);
                 continue;

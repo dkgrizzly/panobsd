@@ -115,6 +115,10 @@ file /etc/protocols
 mode 0644
 file /etc/services
 mode 0644
+file /var/run/utmp
+mode 0644
+file /var/log/wtmp
+mode 0644
 
 cdev /dev/console
 mode 0600
@@ -145,6 +149,11 @@ cdev /dev/zero
 mode 0666
 major 2
 minor 12
+
+cdev /dev/drum
+mode 0640
+major 3
+minor 0
 
 cdev /dev/uart0
 mode 0660
