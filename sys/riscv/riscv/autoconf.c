@@ -33,6 +33,7 @@ extern void ulpi_pano_attach __P((int));
 extern void sd_pano_attach __P((int));
 extern void loopattach __P((int));
 extern void if_pano_attach __P((int));
+extern void setconf __P((void));
 
 void
 swapconf(void)
@@ -62,6 +63,7 @@ configure(void)
     sd_pano_attach(0);
     loopattach(1);
     if_pano_attach(0);
+    setconf();
     swapconf();
     cold = 0;
 }

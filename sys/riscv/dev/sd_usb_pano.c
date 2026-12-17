@@ -385,17 +385,25 @@ sd_probe_unit(int unit)
 	u_int8_t cdb_tur[6] = { 0x00u, 0u, 0u, 0u, 0u, 0u };
 	u_int8_t cdb_rs[6]  = { 0x03u, 0u, 0u, 0u, 18u, 0u };
 	u_int8_t cdb_cap[10] = { 0x25u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
-	int retry, cap_rc = -1;
+	int retry, inq_rc = -1, cap_rc = -1;
 
-	bzero(inq, sizeof(inq));
-	if (sd_bot_scsi_cmd(unit, sc, cdb_inq, 6u, inq, 36u, 1) < 0)
+	for (retry = 0; retry < 5; retry++) {
+		bzero(inq, sizeof(inq));
+		inq_rc = sd_bot_scsi_cmd(unit, sc, cdb_inq, 6u, inq, 36u, 1);
+		if (inq_rc == 0)
+			break;
+		(void)sd_bot_scsi_cmd(unit, sc, cdb_rs, 6u, sense, 18u, 1);
+		if (!sc->is_mock)
+			sd_delay_us(20000u);
+	}
+	if (inq_rc < 0)
 		return -1;
 	bcopy(inq + 8, sc->vendor, 8);
 	sd_trim_ascii(sc->vendor, 8);
 	bcopy(inq + 16, sc->product, 16);
 	sd_trim_ascii(sc->product, 16);
 
-	for (retry = 0; retry < 5; retry++) {
+	for (retry = 0; retry < 10; retry++) {
 		if (sd_bot_scsi_cmd(unit, sc, cdb_tur, 6u, NULL, 0u, 0) == 0)
 			break;
 		(void)sd_bot_scsi_cmd(unit, sc, cdb_rs, 6u, sense, 18u, 1);
@@ -404,7 +412,7 @@ sd_probe_unit(int unit)
 	}
 
 	bzero(cap, sizeof(cap));
-	for (retry = 0; retry < 3; retry++) {
+	for (retry = 0; retry < 5; retry++) {
 		cap_rc = sd_bot_scsi_cmd(unit, sc, cdb_cap, 10u, cap, 8u, 1);
 		if (cap_rc == 0)
 			break;
@@ -482,6 +490,25 @@ sd_unit_present(int unit)
 	if (unit < 0 || unit >= NSD)
 		return 0;
 	return sddrives[unit].ready;
+}
+
+int
+sd_wait_unit(int unit, int max_ms)
+{
+	int waited = 0;
+
+	if (unit != 0 || sddrives[0].ready)
+		return sd_unit_present(unit);
+
+	while (waited < max_ms) {
+		(void)ulpi_msc_rescan();
+		(void)sd_attach_unit(0);
+		if (sddrives[0].ready)
+			return 1;
+		sd_delay_us(200000u);
+		waited += 200;
+	}
+	return sd_unit_present(unit);
 }
 
 int

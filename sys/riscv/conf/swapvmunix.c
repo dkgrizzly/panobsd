@@ -19,7 +19,9 @@ struct swdevt swdevt[] = {
 extern int ffs_mountroot __P((void));
 extern int (*mountroot) __P((void));
 extern int sd_unit_present __P((int));
+extern int sd_wait_unit __P((int, int));
 extern int sd_find_swap_part __P((int));
+extern int sdsize __P((dev_t));
 
 static int
 str_starts_with(const char *s, const char *prefix)
@@ -64,14 +66,21 @@ setconf(void)
                 part = (pc - 'a') + 1;
             else if (pc == '\0' || pc == ' ' || pc == '\t')
                 part = 0;
+            if (!sd_unit_present(0))
+                (void)sd_wait_unit(0, 1000);
             if (sd_unit_present(0)) {
-                rootdev = makedev(2, part);
-                if (part > 0) {
-                    sprintf(root_devname, "/dev/sd0%c", 'a' + part - 1);
-                    printf("root on sd0%c\n", 'a' + part - 1);
+                if (part == 0 || sdsize(makedev(2, part)) > 0) {
+                    rootdev = makedev(2, part);
+                    if (part > 0) {
+                        sprintf(root_devname, "/dev/sd0%c", 'a' + part - 1);
+                        printf("root on sd0%c\n", 'a' + part - 1);
+                    } else {
+                        sprintf(root_devname, "/dev/sd0");
+                        printf("root on sd0\n");
+                    }
                 } else {
-                    sprintf(root_devname, "/dev/sd0");
-                    printf("root on sd0\n");
+                    printf("root=sd0%c partition not present, falling back to md0a\n",
+                        'a' + part - 1);
                 }
             } else {
                 printf("root=sd0 requested but not present, falling back to md0a\n");
@@ -81,7 +90,10 @@ setconf(void)
 
     if (sd_unit_present(0)) {
         int swp = sd_find_swap_part(0);
-        if (swp > 0)
+        if (swp > 0) {
             swdevt[0].sw_dev = makedev(2, swp);
+            printf("swap on sd0%c (%d kbytes)\n", 'a' + swp - 1,
+                sdsize(makedev(2, swp)) / 2);
+        }
     }
 }
