@@ -328,6 +328,7 @@ mkfs(char *fsys, int fi, int fo, mode_t mfsmode, uid_t mfsuid, gid_t mfsgid)
 
 		sblock.fs_ipg = roundup(howmany(sblock.fs_fpg, fragsperinode),
 		    INOPB(&sblock));
+		sblock.fs_spc = sblock.fs_fpg * sblock.fs_nspf;
 
 		if (CGSIZE(&sblock) < (unsigned long)sblock.fs_bsize)
 			break;
@@ -359,6 +360,7 @@ mkfs(char *fsys, int fi, int fo, mode_t mfsmode, uid_t mfsuid, gid_t mfsgid)
 		sblock.fs_fpg += sblock.fs_frag;
 		sblock.fs_ipg = roundup(howmany(sblock.fs_fpg, fragsperinode),
 		    INOPB(&sblock));
+		sblock.fs_spc = sblock.fs_fpg * sblock.fs_nspf;
 
 		if (sblock.fs_fpg > maxfrgspercg ||
 		    sblock.fs_size / sblock.fs_fpg < mincylgrps ||
@@ -368,6 +370,7 @@ mkfs(char *fsys, int fi, int fo, mode_t mfsmode, uid_t mfsuid, gid_t mfsgid)
 	sblock.fs_fpg -= sblock.fs_frag;
 	sblock.fs_ipg = roundup(howmany(sblock.fs_fpg, fragsperinode),
 	    INOPB(&sblock));
+	sblock.fs_spc = sblock.fs_fpg * sblock.fs_nspf;
 	if (sblock.fs_fpg > maxfrgspercg)
 		warnx("can't honour -c: minimum is %d", sblock.fs_fpg);
 
@@ -409,6 +412,9 @@ mkfs(char *fsys, int fi, int fo, mode_t mfsmode, uid_t mfsuid, gid_t mfsgid)
 	sblock.fs_ncyl = sblock.fs_ncg;
 
 	sblock.fs_cgsize = fragroundup(&sblock, CGSIZE(&sblock));
+	if (sblock.fs_cgsize > MAXBSIZE)
+		errx(37, "cylinder group size %d exceeds MAXBSIZE %d",
+		    sblock.fs_cgsize, MAXBSIZE);
 	sblock.fs_dblkno = sblock.fs_iblkno + sblock.fs_ipg / INOPF(&sblock);
 	sblock.fs_csaddr = cgdmin(&sblock, 0);
 	sblock.fs_cssize =
@@ -850,8 +856,8 @@ iput(union d_inode *ip, ino_t ino)
 	sblock.fs_cstotal.cs_nifree--;
 	fscs[0].cs_nifree--;
 	if (ino >= sblock.fs_ipg * sblock.fs_ncg)
-		errx(32, "fsinit: inode value %llu out of range",
-		    (unsigned long long)ino);
+		errx(32, "fsinit: inode value %lu out of range",
+		    (unsigned long)ino);
 	d = fsbtodb(&sblock, ino_to_fsba(&sblock, ino));
 	rdfs(d, sblock.fs_bsize, iobuf);
 
@@ -1072,7 +1078,8 @@ checksz(void)
 	allocate += MAX(ndir, 128) * sizeof(struct inoinfo);
 
 	if (allocate > bound)
-		warnx("warning: fsck_ffs will need %llukbytes; "
-		    "min(ulimit -dH,physmem) is %llukbytes",
-		    allocate / 1024ULL, bound / 1024ULL);
+		warnx("warning: fsck_ffs will need %lukbytes; "
+		    "min(ulimit -dH,physmem) is %lukbytes",
+		    (unsigned long)(allocate / 1024ULL),
+		    (unsigned long)(bound / 1024ULL));
 }

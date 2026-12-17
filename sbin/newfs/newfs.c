@@ -240,7 +240,7 @@ main(int argc, char *argv[])
 	struct statfs *mp;
 	struct rlimit rl;
 	int fsi = -1, oflagset = 0, fso = -1, len, n;
-	char *cp = NULL, *s1, *s2, *special, *opstring, *realdev;
+	char *s1, *s2, *special, *opstring, *realdev;
 #ifdef MFS
 	char mountfromname[BUFSIZ];
 	char *pop = NULL, node[MAXPATHLEN];
@@ -442,8 +442,7 @@ main(int argc, char *argv[])
         }
         pp = getdiskpart(special, fsi);
         if (pp->dp_size == 0)
-                fatal("%s: `%c' partition is unavailable",
-                    argv[0], *cp);
+                fatal("%s: partition is unavailable", special);
 havelabel:
 	if (sectorsize == 0) {
 		sectorsize = DEV_BSIZE;
@@ -461,8 +460,8 @@ havelabel:
 		nsecs = fssize_input;
 
 	if (nsecs > pp->dp_size && !mfs)
-	       fatal("%s: maximum file system size on the `%c' partition is "
-		   "%llu sectors", argv[0], *cp, pp->dp_size);
+	       fatal("%s: maximum file system size is %lu sectors",
+		   special, (unsigned long)pp->dp_size);
 
 	/* Can't use DL_SECTOBLK() because sectorsize may not be from label! */
 	fssize = nsecs * (sectorsize / DEV_BSIZE);
