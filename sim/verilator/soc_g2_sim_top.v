@@ -4,8 +4,9 @@
 `timescale 1ns / 1ps
 
 module soc_g2_sim_top #(
-    parameter        BOOT_INIT_HEX  = "build/boot.hex",
-    parameter        FLASH_INIT_HEX = "build/flash_sim_g2.hex"
+    parameter        BOOT_INIT_HEX     = "build/boot.hex",
+    parameter        FLASH_INIT_HEX    = "build/flash_sim_g2.hex",
+    parameter integer SIM_ULPI_HS_MODEL = 0
 ) (
     input  wire clk_50,
     input  wire clk_100,
@@ -98,6 +99,7 @@ module soc_g2_sim_top #(
         .INTERNAL_MCLK_SEL (1),
         .DUAL_HEAD         (1),
         .USB_MODE_ULPI     (1),
+        .SIM_FAST_CHIRP    (SIM_ULPI_HS_MODEL),
         .ETH_SUPPORT_GMII  (1),
         .CRYPTO_ENABLE_AES_DEC (1),
         .CRYPTO_ENABLE_CHACHA  (1),
@@ -183,8 +185,8 @@ module soc_g2_sim_top #(
         .uhub_scl           (uhub_scl_unused),
         .uhub_sda           (uhub_sda_unused),
         .ulpi_clk           (clk_50),
-        .ulpi_dir           (1'b0),
-        .ulpi_nxt           (1'b0),
+        .ulpi_dir           (ulpi_dir_in),
+        .ulpi_nxt           (ulpi_nxt_in),
         .ulpi_stp           (ulpi_stp),
         .ulpi_data          (ulpi_data_unused),
         .ulpi_rst_n         (ulpi_rst_n),
@@ -211,7 +213,7 @@ module soc_g2_sim_top #(
         .sim_uhub_scl_oe_n  (uhub_scl_oe),
         .sim_uhub_sda_i     (1'b1),
         .sim_uhub_sda_oe_n  (uhub_sda_oe),
-        .sim_ulpi_data_i    (8'd0),
+        .sim_ulpi_data_i    (ulpi_data_in),
         .sim_ulpi_data_o    (ulpi_data_o),
         .sim_ulpi_data_oe   (ulpi_data_oe),
         .eth_mdio           (eth_mdio_unused),
@@ -236,6 +238,25 @@ module soc_g2_sim_top #(
         .sim_mdio_o         (sim_mdio_o),
         .sim_mdio_oe        (sim_mdio_oe)
     );
+
+    wire       ulpi_dir_in;
+    wire       ulpi_nxt_in;
+    wire [7:0] ulpi_data_in;
+`ifdef SIM_ULPI_HS_MODEL
+    ulpi_hs_hub_model u_ulpi_hs_model (
+        .ulpi_clk    (clk_50),
+        .rst_n       (ulpi_rst_n),
+        .ulpi_dir    (ulpi_dir_in),
+        .ulpi_nxt    (ulpi_nxt_in),
+        .ulpi_stp    (ulpi_stp),
+        .ulpi_data_i (ulpi_data_o),
+        .ulpi_data_o (ulpi_data_in)
+    );
+`else
+    assign ulpi_dir_in  = 1'b0;
+    assign ulpi_nxt_in  = 1'b0;
+    assign ulpi_data_in = 8'd0;
+`endif
 
     ddr2_ctrl #(
         .SIM_FAST_INIT (1),

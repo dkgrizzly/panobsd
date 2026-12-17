@@ -58,6 +58,7 @@ VIDEO_SRCS     := \
 
 USB_SRCS       := \
 	rtl/usb/isp1760_bridge.v \
+	rtl/usb/dp_bram_256x32_cdc.v \
 	rtl/usb/ulpi_usb_host.v
 
 ETH_SRCS       := \
@@ -214,6 +215,14 @@ test-m7-audio: $(BUILD_DIR) rtl/audio/audio_i2s_dma.v rtl/vga/dp_bram_1024x32_cd
 	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_audio_i2s_dma.vvp \
 		rtl/vga/dp_bram_1024x32_cdc.v rtl/audio/audio_i2s_dma.v sim/tb/tb_audio_i2s_dma.v
 	$(VVP) $(BUILD_DIR)/tb_audio_i2s_dma.vvp
+
+test-m10-ulpi: $(BUILD_DIR) rtl/usb/dp_bram_256x32_cdc.v rtl/usb/ulpi_usb_host.v sim/tb/tb_ulpi_usb_host.v sim/tb/tb_ulpi_usb_hs.v
+	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_ulpi_usb_host.vvp \
+		rtl/usb/dp_bram_256x32_cdc.v rtl/usb/ulpi_usb_host.v sim/tb/tb_ulpi_usb_host.v
+	$(VVP) $(BUILD_DIR)/tb_ulpi_usb_host.vvp
+	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_ulpi_usb_hs.vvp \
+		rtl/usb/dp_bram_256x32_cdc.v rtl/usb/ulpi_usb_host.v sim/tb/tb_ulpi_usb_hs.v
+	$(VVP) $(BUILD_DIR)/tb_ulpi_usb_hs.vvp
 
 test-m1-mmu: $(BUILD_DIR)
 	$(IVERILOG) -g2012 -Wall -o $(BUILD_DIR)/tb_mmu_tlb.vvp \
@@ -490,6 +499,21 @@ test-m9-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2
 		sim/verilator/tb_soc_m9_crypto.cpp
 	./obj_dir/m9_crypto/Vsoc_g2_sim_top
 
+test-m10-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g2_sim_top.v sim/models/ulpi_hs_hub_model.v sim/verilator/tb_soc_m10_usb_hs.cpp
+	@mkdir -p obj_dir/m10_usb_hs
+	$(VERILATOR) --cc --exe --build -j 4 -CFLAGS "-O2" -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DSIM_ULPI_HS_MODEL -DHAZARD3_NO_ASSERTIONS \
+		-GSIM_ULPI_HS_MODEL=1 \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/boot.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_m3_shell.hex"' \
+		$(HAZARD3_INC) --top-module soc_g2_sim_top -Mdir obj_dir/m10_usb_hs \
+		sim/verilator/soc_g2_sim_top.v $(SOC_SRCS) $(DDR2_SRCS) \
+		sim/models/ddr2_model.v sim/models/m25p80_model.v \
+		sim/models/ulpi_hs_hub_model.v sim/verilator/tb_soc_m10_usb_hs.cpp
+	./obj_dir/m10_usb_hs/Vsoc_g2_sim_top
+
 $(BUILD_DIR)/m3_smoke_ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool
 	$(BUILD_DIR)/ufstool --new --size=256 $@
 
@@ -546,7 +570,7 @@ soc-g2-bit: soc-g2-synth
 	@ls -lh $(BUILD_DIR)/panovnc_g2_top.bit $(BUILD_DIR)/gateware_g2.bin $(BUILD_DIR)/panovnc_g2_top_jtag.bit
 	@grep -E "Timing errors:|0 errors" $(BUILD_DIR)/panovnc_g2_top.twr | head -n 5 || true
 
-.PHONY: x11 test-m8-host test-m9-host test-m9-verilator
+.PHONY: x11 test-m8-host test-m9-host test-m9-verilator test-m10-ulpi test-m10-verilator
 x11: $(BUILD_DIR)
 	$(MAKE) -C $(CURDIR) -f x11/x11.mk TOPDIR=$(CURDIR) ROOTFS_FULL=$(CURDIR)/$(BUILD_DIR)/rootfs_full XBUILD=$(CURDIR)/$(BUILD_DIR)/x11 RVPREFIX=$(RV_PREFIX) x11-rv32
 

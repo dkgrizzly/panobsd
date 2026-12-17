@@ -14,6 +14,7 @@ module panovnc_soc #(
     parameter integer INTERNAL_MCLK_SEL = 0,
     parameter integer DUAL_HEAD         = 0,
     parameter integer USB_MODE_ULPI     = 0,
+    parameter integer SIM_FAST_CHIRP    = 0,
     parameter integer ETH_SUPPORT_GMII  = 0,
     parameter integer CRYPTO_ENABLE_AES_DEC = 0,
     parameter integer CRYPTO_ENABLE_CHACHA  = 0,
@@ -848,7 +849,9 @@ module panovnc_soc #(
             assign sim_uhub_scl_oe_n = 1'b1;
             assign sim_uhub_sda_oe_n = 1'b1;
 `endif
-            ulpi_usb_host u_usb (
+            ulpi_usb_host #(
+                .SIM_FAST_CHIRP (SIM_FAST_CHIRP)
+            ) u_usb (
                 .clk       (clk),
                 .rst_n     (rst_n),
                 .hsel      (usb_hsel),

@@ -34,6 +34,8 @@
 #define ULPI_PID_OUT        0x1u
 #define ULPI_PID_ACK        0x2u
 #define ULPI_PID_DATA0      0x3u
+#define ULPI_PID_PING       0x4u
+#define ULPI_PID_NYET       0x6u
 #define ULPI_PID_IN         0x9u
 #define ULPI_PID_NAK        0xAu
 #define ULPI_PID_DATA1      0xBu
@@ -45,6 +47,7 @@
 
 #define USB_SPEED_FULL      0u
 #define USB_SPEED_LOW       1u
+#define USB_SPEED_HIGH      2u
 
 #define USB_MAX_DEVS        8u
 #define USB_MAX_HID_EPS     4u
@@ -105,6 +108,8 @@ struct ulpi_usb_dev {
     u_int8_t  ep0_mps;
     u_int8_t  parent_addr;
     u_int8_t  parent_port;
+    u_int8_t  tt_hub_addr;
+    u_int8_t  tt_hub_port;
     u_int8_t  is_hub;
     u_int8_t  hub_ports;
     u_int8_t  hid_ep_count;
@@ -123,6 +128,7 @@ static struct ulpi_usb_dev usb_devs[USB_MAX_DEVS];
 static int ulpi_msc_slots[2] = { -1, -1 };
 static volatile int ulpi_io_busy = 0;
 static int ulpi_host_online = 0;
+static int ulpi_root_hs = 0;
 static int ulpi_poll_ticks = 0;
 
 /* ukbd0 & ums0 ring buffers and state */
@@ -190,22 +196,28 @@ ulpi_phy_read(u_int8_t addr)
 static void
 ulpi_wr_tx(const u_int8_t *src, u_int32_t len)
 {
-    u_int32_t i, words = (len + 3u) >> 2;
+    u_int32_t i, words;
+    if (len > 512u)
+        len = 512u;
+    words = (len + 3u) >> 2;
     for (i = 0; i < words; i++) {
         u_int32_t b0 = (i * 4u + 0u < len) ? src[i * 4u + 0u] : 0u;
         u_int32_t b1 = (i * 4u + 1u < len) ? src[i * 4u + 1u] : 0u;
         u_int32_t b2 = (i * 4u + 2u < len) ? src[i * 4u + 2u] : 0u;
         u_int32_t b3 = (i * 4u + 3u < len) ? src[i * 4u + 3u] : 0u;
-        PANO_ULPI_TX_BUF(i) = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+        PANO_ULPI_TX_BUF_HS(i) = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
     }
 }
 
 static void
 ulpi_rd_rx(u_int8_t *dst, u_int32_t len)
 {
-    u_int32_t i, words = (len + 3u) >> 2;
+    u_int32_t i, words;
+    if (len > 512u)
+        len = 512u;
+    words = (len + 3u) >> 2;
     for (i = 0; i < words; i++) {
-        u_int32_t w = PANO_ULPI_RX_BUF(i);
+        u_int32_t w = PANO_ULPI_RX_BUF_HS(i);
         if (i * 4u + 0u < len) dst[i * 4u + 0u] = (u_int8_t)(w & 0xFFu);
         if (i * 4u + 1u < len) dst[i * 4u + 1u] = (u_int8_t)((w >> 8) & 0xFFu);
         if (i * 4u + 2u < len) dst[i * 4u + 2u] = (u_int8_t)((w >> 16) & 0xFFu);
@@ -213,17 +225,217 @@ ulpi_rd_rx(u_int8_t *dst, u_int32_t len)
     }
 }
 
+static u_int32_t
+ulpi_xfer_cmd(u_int16_t len, u_int8_t ep, u_int8_t addr, u_int8_t pid,
+    u_int8_t dt, int has_data, int send_ack, int use_split)
+{
+    return ((u_int32_t)(len & PANO_ULPI_XFER_LEN_MASK)) |
+           (((u_int32_t)((len >> 7) & 0x7u)) << PANO_ULPI_XFER_LEN_HI_SHIFT) |
+           (((u_int32_t)ep & 0xFu) << PANO_ULPI_XFER_EP_SHIFT) |
+           (((u_int32_t)addr & 0x7Fu) << PANO_ULPI_XFER_ADDR_SHIFT) |
+           (((u_int32_t)pid & 0xFu) << PANO_ULPI_XFER_PID_SHIFT) |
+           (dt ? PANO_ULPI_XFER_DATA1 : 0u) |
+           (has_data ? PANO_ULPI_XFER_HAS_DATA : 0u) |
+           (send_ack ? PANO_ULPI_XFER_SEND_ACK : 0u) |
+           (use_split ? PANO_ULPI_XFER_USE_SPLIT : 0u);
+}
+
 static int
-ulpi_pkt_xfer(const struct ulpi_usb_dev *dev, u_int8_t ep, u_int8_t pid,
-    u_int8_t *dt_io, void *buf, u_int16_t len, u_int32_t nak_timeout_us)
+ulpi_ping_wait(const struct ulpi_usb_dev *dev, u_int8_t ep, u_int32_t timeout_us)
+{
+    u_int32_t t0 = PANO_TIME_US_LO;
+    u_int32_t pings = 0u, errs = 0u;
+
+    for (;;) {
+        u_int32_t st;
+        u_int8_t rx_pid;
+
+        if (ulpi_wait_idle(5000u) != 0)
+            return -1;
+        PANO_ULPI_XFER = ulpi_xfer_cmd(0u, ep, dev ? dev->addr : 0u,
+            ULPI_PID_PING, 0u, 0, 0, 0);
+        if (ulpi_wait_idle(10000u) != 0)
+            return -1;
+
+        st = PANO_ULPI_STAT;
+        if ((st & PANO_ULPI_STAT_RX_OK) == 0u ||
+            (st & (PANO_ULPI_STAT_RX_TMO | PANO_ULPI_STAT_RX_CRC_ERR)) != 0u) {
+            if (++errs >= 24u)
+                return -1;
+            ulpi_delay_us(50u);
+            continue;
+        }
+        rx_pid = (u_int8_t)((st >> PANO_ULPI_STAT_RX_PID_SHIFT) & 0xFu);
+        if (rx_pid == ULPI_PID_ACK)
+            return 0;
+        if (rx_pid == ULPI_PID_STALL)
+            return -2;
+        if ((u_int32_t)(PANO_TIME_US_LO - t0) >= timeout_us)
+            return -1;
+        pings++;
+        ulpi_delay_us((pings <= 16u) ? 20u : 100u);
+    }
+}
+
+static int
+ulpi_split_pkt_xfer(const struct ulpi_usb_dev *dev, u_int8_t ep, u_int8_t pid,
+    u_int8_t *dt_io, void *buf, u_int16_t len, u_int32_t nak_timeout_us, u_int8_t et)
+{
+    u_int8_t dt = dt_io ? (*dt_io & 1u) : 0u;
+    int has_data = (pid == ULPI_PID_SETUP || pid == ULPI_PID_OUT) ? 1 : 0;
+    u_int32_t t0 = PANO_TIME_US_LO;
+    u_int32_t split_ss, split_cs;
+    u_int32_t errs = 0u, naks = 0u;
+
+    split_ss = ((u_int32_t)dev->tt_hub_addr & PANO_ULPI_SPLIT_HUB_MASK) |
+               (((u_int32_t)dev->tt_hub_port & 0x7Fu) << PANO_ULPI_SPLIT_PORT_SHIFT) |
+               ((dev->speed == USB_SPEED_LOW) ? PANO_ULPI_SPLIT_LS : 0u) |
+               (((u_int32_t)et & 3u) << PANO_ULPI_SPLIT_ET_SHIFT);
+    split_cs = ((u_int32_t)dev->tt_hub_addr & PANO_ULPI_SPLIT_HUB_MASK) |
+               PANO_ULPI_SPLIT_CSPLIT |
+               (((u_int32_t)dev->tt_hub_port & 0x7Fu) << PANO_ULPI_SPLIT_PORT_SHIFT) |
+               (((u_int32_t)et & 3u) << PANO_ULPI_SPLIT_ET_SHIFT);
+
+    PANO_ULPI_CTRL &= ~PANO_ULPI_CTRL_LS_PRE;
+    if (has_data && len > 0u)
+        ulpi_wr_tx((const u_int8_t *)buf, len);
+
+    for (;;) {
+        u_int32_t st;
+        u_int8_t rx_pid;
+        int cs_tries, restart_ss = 0;
+
+        /* Stage 1: Start-Split (SSPLIT) */
+        for (;;) {
+            if (ulpi_wait_idle(5000u) != 0)
+                return -1;
+            PANO_ULPI_SPLIT = split_ss;
+            PANO_ULPI_XFER = ulpi_xfer_cmd(has_data ? len : 0u, ep, dev->addr,
+                pid, dt, has_data, 0, 1);
+            if (ulpi_wait_idle(10000u) != 0)
+                return -1;
+            st = PANO_ULPI_STAT;
+            if ((st & PANO_ULPI_STAT_RX_OK) == 0u ||
+                (st & (PANO_ULPI_STAT_RX_TMO | PANO_ULPI_STAT_RX_CRC_ERR)) != 0u) {
+                if (nak_timeout_us == 0u)
+                    return 0;
+                if (++errs >= 24u)
+                    return -1;
+                ulpi_delay_us(100u);
+                continue;
+            }
+            rx_pid = (u_int8_t)((st >> PANO_ULPI_STAT_RX_PID_SHIFT) & 0xFu);
+            if (rx_pid == ULPI_PID_STALL)
+                return -2;
+            if (rx_pid == ULPI_PID_ACK)
+                break;
+            if (nak_timeout_us == 0u)
+                return 0;
+            if ((u_int32_t)(PANO_TIME_US_LO - t0) >= nak_timeout_us)
+                return -1;
+            ulpi_delay_us(50u);
+        }
+
+        /* Stage 2: Complete-Split (CSPLIT) */
+        for (cs_tries = 0; cs_tries < 64; cs_tries++) {
+            ulpi_delay_us((et == 3u) ? 40u : 25u);
+            if (ulpi_wait_idle(5000u) != 0)
+                return -1;
+            PANO_ULPI_SPLIT = split_cs;
+            PANO_ULPI_XFER = ulpi_xfer_cmd(0u, ep, dev->addr, pid, 0u, 0, 0, 1);
+            if (ulpi_wait_idle(10000u) != 0)
+                return -1;
+            st = PANO_ULPI_STAT;
+            if ((st & PANO_ULPI_STAT_RX_OK) == 0u ||
+                (st & (PANO_ULPI_STAT_RX_TMO | PANO_ULPI_STAT_RX_CRC_ERR)) != 0u) {
+                if (nak_timeout_us == 0u)
+                    return 0;
+                if (++errs >= 24u)
+                    return -1;
+                restart_ss = 1;
+                break;
+            }
+            rx_pid = (u_int8_t)((st >> PANO_ULPI_STAT_RX_PID_SHIFT) & 0xFu);
+            if (rx_pid == ULPI_PID_STALL)
+                return -2;
+            if (rx_pid == ULPI_PID_NYET)
+                continue;
+            if (rx_pid == ULPI_PID_NAK) {
+                if (nak_timeout_us == 0u)
+                    return 0;
+                if ((u_int32_t)(PANO_TIME_US_LO - t0) >= nak_timeout_us)
+                    return -1;
+                naks++;
+                ulpi_delay_us((naks <= 16u) ? 50u : 200u);
+                restart_ss = 1;
+                break;
+            }
+            if (has_data) {
+                if (rx_pid != ULPI_PID_ACK) {
+                    if (nak_timeout_us == 0u) return 0;
+                    restart_ss = 1;
+                    break;
+                }
+                if (dt_io) *dt_io = (u_int8_t)(dt ^ 1u);
+                return (int)len;
+            } else {
+                u_int16_t rx_len;
+                if (rx_pid != ULPI_PID_DATA0 && rx_pid != ULPI_PID_DATA1) {
+                    if (nak_timeout_us == 0u) return 0;
+                    restart_ss = 1;
+                    break;
+                }
+                if (dt_io) {
+                    u_int8_t exp_pid = dt ? ULPI_PID_DATA1 : ULPI_PID_DATA0;
+                    if (rx_pid != exp_pid) {
+                        if (nak_timeout_us == 0u) return 0;
+                        if (++errs >= 24u) return -1;
+                        restart_ss = 1;
+                        break;
+                    }
+                }
+                rx_len = (u_int16_t)(PANO_ULPI_STAT2 & PANO_ULPI_STAT2_RX_LEN_MASK);
+                if (rx_len > len) rx_len = len;
+                if (rx_len > 0u && buf)
+                    ulpi_rd_rx((u_int8_t *)buf, rx_len);
+                if (dt_io) *dt_io = (u_int8_t)(dt ^ 1u);
+                return (int)rx_len;
+            }
+        }
+        if (!restart_ss) {
+            if (nak_timeout_us == 0u)
+                return 0;
+            if ((u_int32_t)(PANO_TIME_US_LO - t0) >= nak_timeout_us)
+                return -1;
+        }
+    }
+}
+
+static int
+ulpi_pkt_xfer_ex(const struct ulpi_usb_dev *dev, u_int8_t ep, u_int8_t pid,
+    u_int8_t *dt_io, void *buf, u_int16_t len, u_int32_t nak_timeout_us,
+    int *need_ping)
 {
     u_int8_t dt = dt_io ? (*dt_io & 1u) : 0u;
     int has_data = (pid == ULPI_PID_SETUP || pid == ULPI_PID_OUT) ? 1 : 0;
     u_int32_t t0 = PANO_TIME_US_LO;
     u_int32_t naks = 0u, bus_errs = 0u, ctrl;
 
+    if (ulpi_root_hs && dev && dev->speed != USB_SPEED_HIGH && dev->tt_hub_addr != 0u) {
+        u_int8_t et = (ep == 0u) ? 0u : ((nak_timeout_us == 0u) ? 3u : 2u);
+        return ulpi_split_pkt_xfer(dev, ep, pid, dt_io, buf, len, nak_timeout_us, et);
+    }
+
+    if (dev && dev->speed == USB_SPEED_HIGH && pid == ULPI_PID_OUT &&
+        need_ping && *need_ping) {
+        int prc = ulpi_ping_wait(dev, ep, nak_timeout_us);
+        if (prc < 0)
+            return prc;
+        *need_ping = 0;
+    }
+
     ctrl = PANO_ULPI_CTRL;
-    if (dev && dev->speed == USB_SPEED_LOW)
+    if (!ulpi_root_hs && dev && dev->speed == USB_SPEED_LOW)
         ctrl |= PANO_ULPI_CTRL_LS_PRE;
     else
         ctrl &= ~PANO_ULPI_CTRL_LS_PRE;
@@ -233,19 +445,13 @@ ulpi_pkt_xfer(const struct ulpi_usb_dev *dev, u_int8_t ep, u_int8_t pid,
         ulpi_wr_tx((const u_int8_t *)buf, len);
 
     for (;;) {
-        u_int32_t cmd, st;
+        u_int32_t st;
         u_int8_t rx_pid;
 
         if (ulpi_wait_idle(5000u) != 0)
             return -1;
-        cmd = ((u_int32_t)len & PANO_ULPI_XFER_LEN_MASK) |
-              (((u_int32_t)ep & 0xFu) << PANO_ULPI_XFER_EP_SHIFT) |
-              (((u_int32_t)(dev ? dev->addr : 0u) & 0x7Fu) << PANO_ULPI_XFER_ADDR_SHIFT) |
-              (((u_int32_t)pid & 0xFu) << PANO_ULPI_XFER_PID_SHIFT) |
-              (dt ? PANO_ULPI_XFER_DATA1 : 0u) |
-              (has_data ? PANO_ULPI_XFER_HAS_DATA : 0u) |
-              ((pid == ULPI_PID_IN) ? PANO_ULPI_XFER_SEND_ACK : 0u);
-        PANO_ULPI_XFER = cmd;
+        PANO_ULPI_XFER = ulpi_xfer_cmd(len, ep, dev ? dev->addr : 0u, pid, dt,
+            has_data, (pid == ULPI_PID_IN) ? 1 : 0, 0);
         if (ulpi_wait_idle(10000u) != 0)
             return -1;
 
@@ -263,6 +469,19 @@ ulpi_pkt_xfer(const struct ulpi_usb_dev *dev, u_int8_t ep, u_int8_t pid,
         rx_pid = (u_int8_t)((st >> PANO_ULPI_STAT_RX_PID_SHIFT) & 0xFu);
         if (rx_pid == ULPI_PID_STALL)
             return -2;
+        if (has_data && pid == ULPI_PID_OUT && rx_pid == ULPI_PID_NYET &&
+            dev && dev->speed == USB_SPEED_HIGH) {
+            /* HS NYET acknowledges receipt of this OUT DATA while asking for PING next time */
+            if (dt_io) *dt_io = (u_int8_t)(dt ^ 1u);
+            if (need_ping) {
+                *need_ping = 1;
+            } else {
+                int prc = ulpi_ping_wait(dev, ep, nak_timeout_us);
+                if (prc < 0)
+                    return prc;
+            }
+            return (int)len;
+        }
         if (rx_pid == ULPI_PID_NAK) {
             u_int32_t dly;
             if (nak_timeout_us == 0u)
@@ -270,6 +489,13 @@ ulpi_pkt_xfer(const struct ulpi_usb_dev *dev, u_int8_t ep, u_int8_t pid,
             bus_errs = 0u;
             if ((u_int32_t)(PANO_TIME_US_LO - t0) >= nak_timeout_us)
                 return -1;
+            if (has_data && pid == ULPI_PID_OUT && dev && dev->speed == USB_SPEED_HIGH) {
+                int prc = ulpi_ping_wait(dev, ep,
+                    nak_timeout_us - (u_int32_t)(PANO_TIME_US_LO - t0));
+                if (prc < 0)
+                    return prc;
+                continue;
+            }
             naks++;
             dly = (naks <= 16u) ? 50u : ((naks <= 80u) ? 200u : 1000u);
             ulpi_delay_us(dly);
@@ -301,7 +527,7 @@ ulpi_pkt_xfer(const struct ulpi_usb_dev *dev, u_int8_t ep, u_int8_t pid,
                     continue;
                 }
             }
-            rx_len = (u_int16_t)((st >> PANO_ULPI_STAT_RX_LEN_SHIFT) & 0x7Fu);
+            rx_len = (u_int16_t)(PANO_ULPI_STAT2 & PANO_ULPI_STAT2_RX_LEN_MASK);
             if (rx_len > len) rx_len = len;
             if (rx_len > 0u && buf)
                 ulpi_rd_rx((u_int8_t *)buf, rx_len);
@@ -309,6 +535,13 @@ ulpi_pkt_xfer(const struct ulpi_usb_dev *dev, u_int8_t ep, u_int8_t pid,
             return (int)rx_len;
         }
     }
+}
+
+static int
+ulpi_pkt_xfer(const struct ulpi_usb_dev *dev, u_int8_t ep, u_int8_t pid,
+    u_int8_t *dt_io, void *buf, u_int16_t len, u_int32_t nak_timeout_us)
+{
+    return ulpi_pkt_xfer_ex(dev, ep, pid, dt_io, buf, len, nak_timeout_us, NULL);
 }
 
 static int
@@ -770,13 +1003,14 @@ ulpi_alloc_slot(void)
     return -1;
 }
 
-static void ulpi_enum_dev __P((u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int depth));
+static void ulpi_enum_dev __P((u_int8_t speed, const struct ulpi_usb_dev *hub, u_int8_t parent_port, int depth));
 
 static void
 ulpi_reset_and_enum_port(const struct ulpi_usb_dev *hub, u_int8_t p,
     u_int16_t ps, int depth)
 {
     u_int8_t pst[4] = {0, 0, 0, 0};
+    u_int8_t child_spd;
     int t;
 
     (void)ulpi_ctrl_xfer(hub, 0x23u, 0x01u, 16u, p, NULL, 0u);
@@ -792,12 +1026,13 @@ ulpi_reset_and_enum_port(const struct ulpi_usb_dev *hub, u_int8_t p,
     }
     (void)ulpi_ctrl_xfer(hub, 0x23u, 0x01u, 20u, p, NULL, 0u);
     ulpi_delay_ms(20u);
-    ulpi_enum_dev((ps & (1u << 9)) ? USB_SPEED_LOW : USB_SPEED_FULL,
-        hub->addr, p, depth);
+    child_spd = (ps & (1u << 10)) ? USB_SPEED_HIGH :
+        ((ps & (1u << 9)) ? USB_SPEED_LOW : USB_SPEED_FULL);
+    ulpi_enum_dev(child_spd, hub, p, depth);
 }
 
 static void
-ulpi_enum_dev(u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int depth)
+ulpi_enum_dev(u_int8_t speed, const struct ulpi_usb_dev *hub, u_int8_t parent_port, int depth)
 {
     int idx;
     struct ulpi_usb_dev *dev;
@@ -815,8 +1050,17 @@ ulpi_enum_dev(u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int de
     bzero(dev, sizeof(*dev));
     dev->speed       = speed;
     dev->ep0_mps     = (speed == USB_SPEED_LOW) ? 8u : 64u;
-    dev->parent_addr = parent_addr;
+    dev->parent_addr = hub ? hub->addr : 0u;
     dev->parent_port = parent_port;
+    if (ulpi_root_hs && speed != USB_SPEED_HIGH && hub != NULL) {
+        if (hub->speed == USB_SPEED_HIGH) {
+            dev->tt_hub_addr = hub->addr;
+            dev->tt_hub_port = parent_port;
+        } else {
+            dev->tt_hub_addr = hub->tt_hub_addr;
+            dev->tt_hub_port = hub->tt_hub_port;
+        }
+    }
 
     if (ulpi_ctrl_xfer(dev, 0x80u, 0x06u, 0x0100u, 0u, ddesc, 8u) < 8)
         goto fail;
@@ -880,9 +1124,10 @@ ulpi_enum_dev(u_int8_t speed, u_int8_t parent_addr, u_int8_t parent_port, int de
         } else if (dtype == 5u && dlen >= 7u && cur_alt == 0u &&
                    cur_cls == 0x08u && (cur_sub == 0x06u || cur_sub == 0x05u) &&
                    cur_prt == 0x50u && (cfg[pos + 3u] & 3u) == 2u) {
+            u_int16_t max_mps = (dev->speed == USB_SPEED_HIGH) ? 512u : 64u;
             u_int16_t mps = (u_int16_t)cfg[pos + 4u] | ((u_int16_t)(cfg[pos + 5u] & 7u) << 8);
-            if (mps == 0u || mps > 64u)
-                mps = 64u;
+            if (mps == 0u || mps > max_mps)
+                mps = max_mps;
             if ((cfg[pos + 2u] & 0x80u) != 0u && dev->msc_ep_in == 0u) {
                 dev->msc_iface  = cur_if;
                 dev->msc_ep_in  = cfg[pos + 2u];
@@ -1007,6 +1252,7 @@ ulpi_pano_attach(int unit)
     ulpi_msc_slots[0] = -1;
     ulpi_msc_slots[1] = -1;
     ulpi_io_busy = 0;
+    ulpi_root_hs = 0;
     if (PANO_ULPI_ID != PANO_ULPI_ID_MAGIC) {
         printf("ulpi0: controller not present\n");
         return;
@@ -1044,15 +1290,27 @@ ulpi_pano_attach(int unit)
     if (ls != 0u) {
         PANO_ULPI_CTRL = PANO_ULPI_CTRL_PHY_RST_N;
         (void)ulpi_phy_write(ULPI_REG_FUNC_CTRL, 0x50u);
-        ulpi_delay_ms(20u);
-        (void)ulpi_phy_write(ULPI_REG_FUNC_CTRL, 0x45u);
-        PANO_ULPI_CTRL = PANO_ULPI_CTRL_PHY_RST_N | PANO_ULPI_CTRL_SOF_EN;
-        ulpi_delay_ms(20u);
-        ulpi_enum_dev(USB_SPEED_FULL, 0u, 1u, 0);
+        PANO_ULPI_CTRL = PANO_ULPI_CTRL_PHY_RST_N | PANO_ULPI_CTRL_CHIRP_GO;
+        (void)ulpi_wait_idle(80000u);
+        if (PANO_ULPI_STAT2 & PANO_ULPI_STAT2_HS_CHIRP_OK) {
+            ulpi_root_hs = 1;
+            PANO_ULPI_CTRL = PANO_ULPI_CTRL_PHY_RST_N |
+                             PANO_ULPI_CTRL_SOF_EN |
+                             PANO_ULPI_CTRL_HS_MODE;
+            ulpi_delay_ms(10u);
+            ulpi_enum_dev(USB_SPEED_HIGH, NULL, 1u, 0);
+        } else {
+            ulpi_root_hs = 0;
+            (void)ulpi_phy_write(ULPI_REG_FUNC_CTRL, 0x45u);
+            PANO_ULPI_CTRL = PANO_ULPI_CTRL_PHY_RST_N | PANO_ULPI_CTRL_SOF_EN;
+            ulpi_delay_ms(20u);
+            ulpi_enum_dev(USB_SPEED_FULL, NULL, 1u, 0);
+        }
     }
 
-    printf("ulpi0 at 0x%08x irq 3 (PHY 0x%04x)\n", PANO_ULPI_BASE,
-        ((vid_hi & 0xFF) << 8) | (vid_lo & 0xFF));
+    printf("ulpi0 at 0x%08x irq 3 (PHY 0x%04x, %s)\n", PANO_ULPI_BASE,
+        ((vid_hi & 0xFF) << 8) | (vid_lo & 0xFF),
+        ulpi_root_hs ? "HS 480M" : "FS 12M");
     timeout(ulpi_poll_tick, NULL, 2);
 }
 
@@ -1197,7 +1455,8 @@ int
 ulpi_msc_bulk_xfer(int unit, u_int8_t ep, int dir_in, u_int16_t mps,
     u_int8_t *dt_io, void *buf, u_int32_t len)
 {
-    int idx, s;
+    int idx, s, need_ping = 0;
+    u_int16_t max_mps;
     u_int32_t done = 0;
 
     if (unit < 0 || unit >= 2 || !ulpi_host_online)
@@ -1206,8 +1465,9 @@ ulpi_msc_bulk_xfer(int unit, u_int8_t ep, int dir_in, u_int16_t mps,
     if (idx < 0 || idx >= (int)USB_MAX_DEVS || usb_devs[idx].addr == 0)
         return -1;
 
-    if (mps < 8u || mps > 64u)
-        mps = 64u;
+    max_mps = (usb_devs[idx].speed == USB_SPEED_HIGH) ? 512u : 64u;
+    if (mps < 8u || mps > max_mps)
+        mps = max_mps;
 
     s = spltty();
     ulpi_io_busy = 1;
@@ -1216,9 +1476,9 @@ ulpi_msc_bulk_xfer(int unit, u_int8_t ep, int dir_in, u_int16_t mps,
     while (done < len) {
         u_int32_t rem = len - done;
         u_int16_t chunk = (rem > mps) ? mps : (u_int16_t)rem;
-        int rc = ulpi_pkt_xfer(&usb_devs[idx], ep & 0xFu,
+        int rc = ulpi_pkt_xfer_ex(&usb_devs[idx], ep & 0xFu,
             dir_in ? ULPI_PID_IN : ULPI_PID_OUT, dt_io,
-            (u_int8_t *)buf + done, chunk, 8000000u);
+            (u_int8_t *)buf + done, chunk, 8000000u, &need_ping);
         if (rc == -2) {
             s = spltty();
             ulpi_io_busy = 0;

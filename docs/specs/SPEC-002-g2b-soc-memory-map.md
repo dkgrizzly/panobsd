@@ -12,7 +12,7 @@
 | `0x1000_5000 – 0x1000_5FFF` | `4 KB` | Ethernet MAC + MDIO | `10/100/1000 Mbps` GMII/MII MAC (`Marvell 88E1119R`) |
 | `0x1000_6000 – 0x1000_7FFF` | `8 KB` | Display, 2D Blitter & HW Cursor | Dual `CH7301C` scanout (`DVI0`/`DVI1`), `FillRect`/`CopyRect`, `64x64` ARGB cursor |
 | `0x1000_8000 – 0x1000_8FFF` | `4 KB` | Crypto Accelerator | `crypto0` (`/dev/crypto`, major `23`, `PTCR` `0x50544352`): AES-128/256, AES-GCM, GHASH, ChaCha20, RNG for Mbed TLS offload |
-| `0x2000_0000 – 0x2007_FFFF` | `512 KB` | ULPI USB Host | `SMSC USB3300` ULPI + `USB2514` hub |
+| `0x2000_0000 – 0x2007_FFFF` | `512 KB` | ULPI USB Host | `SMSC USB3300` ULPI + `USB2514` hub (`480 Mbps` HS + FS/LS, 512 B BRAM TX/RX at `0x400`/`0x800`, HW chirp, `PING`/`NYET`, `SSPLIT`/`CSPLIT`) |
 | `0x3000_0000 – 0x3000_3FFF` | `16 KB` | Scratchpad SRAM | Zero-wait kernel fast stack / hot buffers |
 | `0x4000_0000 – 0x47FF_FFFF` | `128 MB` | DDR2 (Cached) | Dual-Bank A+B DDR2 via `I$` and `D$` |
 | `0x6000_0000 – 0x67FF_FFFF` | `128 MB` | DDR2 (Uncached Alias) | Bypasses D-cache (DMA buffers, framebuffer scanout) |

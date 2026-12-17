@@ -213,8 +213,12 @@
 #define PANO_ULPI_STAT          (*(volatile unsigned *)(PANO_ULPI_BASE + 0x08u))
 #define PANO_ULPI_PHY_REG       (*(volatile unsigned *)(PANO_ULPI_BASE + 0x0Cu))
 #define PANO_ULPI_XFER          (*(volatile unsigned *)(PANO_ULPI_BASE + 0x10u))
+#define PANO_ULPI_SPLIT         (*(volatile unsigned *)(PANO_ULPI_BASE + 0x14u))
+#define PANO_ULPI_STAT2         (*(volatile unsigned *)(PANO_ULPI_BASE + 0x18u))
 #define PANO_ULPI_TX_BUF(i)     (*(volatile unsigned *)(PANO_ULPI_BASE + 0x40u + ((unsigned)(i) * 4u)))
 #define PANO_ULPI_RX_BUF(i)     (*(volatile unsigned *)(PANO_ULPI_BASE + 0x80u + ((unsigned)(i) * 4u)))
+#define PANO_ULPI_TX_BUF_HS(i)  (*(volatile unsigned *)(PANO_ULPI_BASE + 0x400u + ((unsigned)(i) * 4u)))
+#define PANO_ULPI_RX_BUF_HS(i)  (*(volatile unsigned *)(PANO_ULPI_BASE + 0x800u + ((unsigned)(i) * 4u)))
 #define PANO_UHUB_I2C_OUT       (*(volatile unsigned *)(PANO_ULPI_BRIDGE_BASE + 0x08u))
 
 #define PANO_UHUB_I2C_SCL_OE_N  (1u << 0)
@@ -224,6 +228,8 @@
 #define PANO_ULPI_CTRL_PHY_RST_N (1u << 0)
 #define PANO_ULPI_CTRL_SOF_EN   (1u << 2)
 #define PANO_ULPI_CTRL_LS_PRE   (1u << 3)
+#define PANO_ULPI_CTRL_HS_MODE  (1u << 4)
+#define PANO_ULPI_CTRL_CHIRP_GO (1u << 5)
 
 #define PANO_ULPI_STAT_BUSY     (1u << 0)
 #define PANO_ULPI_STAT_LINE_SHIFT 1u
@@ -232,6 +238,7 @@
 #define PANO_ULPI_STAT_RX_OK    (1u << 4)
 #define PANO_ULPI_STAT_RX_TMO   (1u << 5)
 #define PANO_ULPI_STAT_RX_CRC_ERR (1u << 6)
+#define PANO_ULPI_STAT_HS_CHIRP_OK (1u << 7)
 #define PANO_ULPI_STAT_RX_PID_SHIFT 8u
 #define PANO_ULPI_STAT_RX_LEN_SHIFT 12u
 
@@ -245,6 +252,19 @@
 #define PANO_ULPI_XFER_DATA1    (1u << 22)
 #define PANO_ULPI_XFER_HAS_DATA (1u << 23)
 #define PANO_ULPI_XFER_SEND_ACK (1u << 24)
+#define PANO_ULPI_XFER_LEN_HI_SHIFT 25u
+#define PANO_ULPI_XFER_USE_SPLIT (1u << 28)
+
+#define PANO_ULPI_SPLIT_HUB_MASK   0x7Fu
+#define PANO_ULPI_SPLIT_CSPLIT     (1u << 7)
+#define PANO_ULPI_SPLIT_PORT_SHIFT 8u
+#define PANO_ULPI_SPLIT_EU         (1u << 15)
+#define PANO_ULPI_SPLIT_LS         (1u << 16)
+#define PANO_ULPI_SPLIT_ET_SHIFT   17u
+
+#define PANO_ULPI_STAT2_RX_LEN_MASK  0x3FFu
+#define PANO_ULPI_STAT2_HS_CHIRP_OK  (1u << 13)
+#define PANO_ULPI_STAT2_HS_ACTIVE    (1u << 14)
 
 #define PANO_IRQ_GPIO_BTN       (1u << 0)
 #define PANO_IRQ_AUD            (1u << 1)
