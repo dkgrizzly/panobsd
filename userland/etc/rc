@@ -20,6 +20,9 @@ esac
 if /bin/test ! -f /var/log/wtmp; then
 	/bin/cp /dev/null /var/log/wtmp
 fi
+if /bin/test -x /usr/sbin/dev_mkdb; then
+	/usr/sbin/dev_mkdb
+fi
 
 /sbin/ifconfig lo0 127.0.0.1 up
 

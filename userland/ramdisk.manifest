@@ -10,6 +10,7 @@ dir /bin
 dir /sbin
 dir /usr
 dir /usr/bin
+dir /usr/sbin
 dir /usr/libexec
 dir /etc
 dir /dev
@@ -93,6 +94,8 @@ mode 0755
 file /usr/bin/uname
 mode 0755
 file /usr/bin/fbtest
+mode 0755
+file /usr/sbin/dev_mkdb
 mode 0755
 
 file /etc/rc
