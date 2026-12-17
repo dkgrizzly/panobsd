@@ -1,4 +1,4 @@
-# PanoBSD Development Milestones (M0–M8)
+# PanoBSD Development Milestones (M0–M10)
 
 PanoBSD targets the **Panologic G2 Rev B** (`XC6SLX150-2FGG484`, `50 MHz` SoC, `128 MB` DDR2) first, keeping all hardware build, license, and privacy gates active from **M0** onward.
 
@@ -17,8 +17,10 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 | **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & ULPI USB HID (`ukbd0`/`ums0`) | `SPEC-004` | Complete |
 | **M5** | Gigabit Ethernet (`if_pano`), BSD TCP/IPv4 Stack, NFS Client & Network Tools | `SPEC-002`, `SPEC-003` | Complete |
 | **M6** | USB Mass Storage (`sd0`) over ULPI Host & Persistent 4.4BSD FFS Root Filesystem | `SPEC-003` | Complete |
-| **M7** | Audio (`/dev/dsp`), Hardware Crypto Offload, Dual-Head CH7301C & Performance Polish | `SPEC-002`, `SPEC-004` | Planned |
-| **M8** | X11 (`KDrive`/`Xfbdev` over `/dev/fb0` + `ukbd0`/`ums0` + Unix Domain Sockets) | `SPEC-004` | Planned |
+| **M7** | Audio (`/dev/dsp` via WM8750 + Audio RTL), Dual-Head CH7301C (`DVI1`) & Performance Polish | `SPEC-002`, `SPEC-004` | Planned |
+| **M8** | X11 (`Xfbdev` over `/dev/fb0` + `ukbd0`/`ums0`, XRandR, XFS v2/`xfs`, `xauth`/DES, XDMCP/`xdm`, `RENDER`/`XKB`, `twm` & `xterm`) | `SPEC-004` | Complete |
+| **M9** | mbedTLS & `/dev/crypto` Hardware Crypto Offload (AES/GHASH/ChaCha20 + OpenSSL Shims for `dc` & `ftp`) | `SPEC-002` | Planned |
+| **M10** | `panobsd-ports` Cross-Build & `opkg` Package Ecosystem (`~/panologic/panobsd-ports`) | `SPEC-003` | Planned |
 
 ---
 
@@ -58,8 +60,22 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 - **Exit Gate**: G2B boots kernel from SPIFS/TFTP and mounts read/write FFS `/` on `sd0a` cleanly across reboots.
 - **Verified**: `kernel` with ULPI MSC BBB enumeration, on-demand hub port rescan (`ulpi_msc_rescan`) for USB flash hot-plug, `sd_usb_pano` (`sd0`/`sd1`, MBR + raw FFS detection, `bootargs` `root=sd0*`), and `root_devname` propagation so `/sbin/mount -u -w /` remounts `/` read/write; `ramdisk` (`2560 kbytes`, `99 files, 565 used, 46 free`, passing `ufstool --check` with `/bin/{df,test}`, `/sbin/{umount,newfs,fsck,fsck_ffs,fdisk,swapon}`, `/usr/bin/{sdtest,bootargs}`, `/dev/{r,}sd{0,1}[a-d]`), `make usb-root` (`tools/mkusb_root.py` generating `build/panobsd_usb.img` with `sd0a` FFS + `sd0b` swap), `test-m6-verilator` (`VERILATOR M6 SD+FFS PASS` exercising read/write `/`, `/sbin/fdisk -i`, `DIOCGETPART`, `newfs`, `#!` `/sbin/fsck`, persistent FFS `mount`/`umount`, and `df`), `test-m4-verilator` (`VERILATOR M4 FB+HID PASS`), `test-m5-verilator`, plus live G2B hardware confirmation (`sdtest`, `fbtest`), `check-licenses`, and `check-privacy` pass.
 
-### M7 — Audio (`/dev/dsp`), Hardware Crypto & Dual-Head CH7301C
-- **Deliverables**: `WM8750` `/dev/dsp` OSS audio driver (ported audio RTL), `/dev/crypto` hardware AES-GCM/ChaCha20 offload, and secondary micro-HDMI `DVI1` head support.
+### M7 — Audio (`/dev/dsp`), Dual-Head CH7301C & Performance Polish
+- **Deliverables**: `WM8750` `/dev/dsp` OSS audio driver (ported `audio_i2s_dma.v`), secondary micro-HDMI `DVI1` head (`DUAL_HEAD=1`) with mirroring and XRandR/display head selection, and performance polish.
 
-### M8 — X11 (`KDrive`/`Xfbdev`)
-- **Deliverables**: Port `Xfbdev` / tiny X11 server over `/dev/fb0` `mmap` + blitter/cursor acceleration, `ukbd0` + `ums0`, and BSD Unix domain sockets, running `twm` and `xterm` on Panologic G2B.
+### M8 — X11 (`Xfbdev`, XRandR, XFS, `xauth`/DES, XDMCP, `xdm`, `RENDER`, `twm` & `xterm`)
+- **Deliverables**:
+  - `Xfbdev` X11R6 server (`X -> Xfbdev`) over `/dev/fb0` (`KDSETMODE`, `EDID`, `FBIOSET_MODE`, `mmap`, `FBIO_BLIT_FILL`/`FBIO_BLIT_COPY`, `64x64` hardware cursor) and `/dev/ukbd0` + `/dev/ums0`, supporting default `16bpp` (`RGB565`) plus `-depth 24|32` (`XRGB8888`), `/tmp/.X11-unix/X<N>` and TCP `6000+N`.
+  - Protocol extensions: `RANDR` (`XRRSetScreenConfig` live switching), `BIG-REQUESTS` (`>64 KB` payloads), `RENDER` v0.11 (`PictOpClear/Src/Over/In/Atop` Porter-Duff alpha compositing, trapezoids, `GlyphSet` glyph compositing for modern Cairo/Xft/GTK/Qt clients), and `XKEYBOARD` v1.0.
+  - Fonts: local BDF/PCF parser (`xfont_bdf_pcf.c`) + `fonts.dir`/`fonts.alias`, built-in `8x16` `fixed` & `cursor` fallback, XFS v2 TCP client (`-fp tcp/<host>:7100`, `X_SetFontPath`/`X_GetFontPath` + `xset`), bundled `/usr/X11R6/lib/X11/fonts/misc/` (`6x13.bdf`, `8x16.bdf`, `9x15.bdf`, `cursor.bdf`), and standalone `xfs` daemon (`/etc/X11/fs/config`).
+  - Authentication & access control: `libXau.a` (`~/.Xauthority`/`$XAUTHORITY`), `MIT-MAGIC-COOKIE-1`, FIPS-46 DES `XDM-AUTHORIZATION-1` CBC wrap/unwrap with replay cache, `xauth` & `xhost` CLIs, `Xfbdev -auth`, and auto-cookie `startx`.
+  - XDMCP & display manager: full UDP 177 XDMCP client in `Xfbdev` (`-query`, `-broadcast`, `-indirect`, `-port`, `-from`, `-once`, KeepAlive & session reset loop), plus standalone `xdm` daemon (local graphical `getpwnam`+`crypt` greeter + remote XDMCP UDP responder + `/etc/X11/xdm/Xsession`).
+  - Client libraries & programs: `libX11.a`, `libXrandr.a`, `libXau.a`, `twm`, `xterm` (VT100/ANSI over `/dev/ptyp*`), `xrandr`, `xsetroot`, `xclock`, `xinit`, `startx` (`/usr/bin/startx`), `xauth`, `xhost`, and `xset`.
+- **Exit Gate**: Host ASan+UBSan+LSan X11 wire-protocol, XFS v2, Xauth/DES anti-replay, XDMCP, RENDER/XKB/BIG-REQUESTS, and XRandR suites pass; full RV32 X11 stack cross-compiles into `panobsd_usb.img`.
+- **Verified**: `make -f Makefile.pano test-m8-host` passes cleanly under ASan+UBSan+LSan (`PASS: test_m8_x11_host (primitives + WM reparent + XRandR 800x600->1024x768)` and `PASS: test_m8_net_host` covering DES/`libXau`, `MIT-MAGIC-COOKIE-1`, `XDM-AUTHORIZATION-1` anti-replay, `xhost`, live `xfs` + XFS v2 `6x13`, live `xdm` XDMCP handshake, `BIG-REQUESTS`, `RENDER`, and `XKEYBOARD`); `make -f Makefile.pano x11 usb-root-full` builds stripped RV32 binaries into `/usr/X11R6/bin/` (`Xfbdev` `105 KB`, `xdm` `121 KB`, `xclock` `81 KB`, `twm` `73 KB`, `xterm` `73 KB`, `xrandr` `69 KB`, `xsetroot` `69 KB`, `xhost` `69 KB`, `xset` `69 KB`, `xauth` `57 KB`, `xfs` `53 KB`, `xinit` `41 KB`) and `build/panobsd_usb.img` (`385 MiB`, `381` files, `0.0%` fragmentation) with `check-licenses` and `check-privacy` clean.
+
+### M9 — mbedTLS & `/dev/crypto` Hardware Crypto Offload
+- **Deliverables**: Kernel `/dev/crypto` driver exposing `rtl/crypto/crypto_accel.v` (`CRYPTO_BASE`: AES, GHASH, ChaCha20) safely to U-mode processes, `libmbedtls.a` with hardware ALT offload shims, and OpenSSL compatibility shims unblocking `dc` (`BIGNUM`) and `ftp` HTTPS.
+
+### M10 — `panobsd-ports` Cross-Build & `opkg` Package Ecosystem
+- **Deliverables**: Cross-compilation and `opkg` packaging support in `~/panologic/panobsd-ports` for PanoBSD RV32 `ilp32` (`sysroot` headers/libraries, `bmake` / `pkg` integration, verified third-party packages installable via `opkg`).

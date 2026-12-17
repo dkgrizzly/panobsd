@@ -13,8 +13,10 @@
 | **M4** | DVI/VGA Framebuffer Disconnectable VT100 Console (`/dev/fb0`) & USB HID (`ukbd0`/`ums0`) | Complete (Sim & Hardware Verified) |
 | **M5** | Gigabit Ethernet (`if_pano`), BSD TCP/IPv4, NFS Client & Network Tools | Complete (Sim & Hardware Verified) |
 | **M6** | USB Mass Storage (`sd0`) & Persistent 4.4BSD FFS Root Filesystem | Complete (Sim & Hardware Verified) |
-| **M7** | Audio (`/dev/dsp`), Hardware Crypto Offload & Dual-Head CH7301C | Planned |
-| **M8** | X11 (`KDrive`/`Xfbdev` over `/dev/fb0` + `ukbd0`/`ums0`) | Planned |
+| **M7** | Audio (`/dev/dsp`), Dual-Head CH7301C (`DVI1`) & Performance Polish | Planned |
+| **M8** | X11 (`Xfbdev`, XRandR, XFS, `xauth`/DES, XDMCP/`xdm`, `RENDER`, `twm` & `xterm`) | Complete (Sim Verified) |
+| **M9** | mbedTLS & `/dev/crypto` Hardware Crypto Offload (`dc` & `ftp` HTTPS) | Planned |
+| **M10** | `panobsd-ports` Cross-Build & `opkg` Package Ecosystem | Planned |
 
 See [docs/milestones.md](docs/milestones.md) for milestone details.
 
@@ -38,8 +40,8 @@ make -f Makefile.pano check-tools check-licenses check-privacy rv32-check
 # 2. Build kernel, userland, ramdisk & bootable USB FFS image
 make -f Makefile.pano boot-rom panoboot kernel userland ramdisk usb-root
 
-# 3. Run M0–M6 RTL, MMU, Bootloader, BSD Kernel & tool tests
-make -f Makefile.pano test-panoboot-host test-m1-mmu test-m1-verilator test-m2-verilator test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator test-smoke-g2 test-caches test-periph test-ddr2 test-panoflash
+# 3. Run M0–M8 RTL, MMU, Bootloader, BSD Kernel, X11 & tool tests
+make -f Makefile.pano test-panoboot-host test-m1-mmu test-m1-verilator test-m2-verilator test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator test-m8-host test-smoke-g2 test-caches test-periph test-ddr2 test-panoflash
 
 # 4. Build G2 Rev B gateware (Yosys + Xilinx ISE 14.7)
 make -f Makefile.pano gateware-g2

@@ -1,4 +1,4 @@
-PATH=/sbin:/bin:/usr/sbin:/usr/bin
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin
 HOME=/
 TERM=vt100
 TERMCAP=/etc/termcap

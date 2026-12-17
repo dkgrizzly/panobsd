@@ -1,0 +1,5 @@
+# PanoBSD X Font Server Configuration
+port = 7100
+catalogue = /usr/X11R6/lib/X11/fonts/misc
+default-point-size = 120
+default-resolutions = 75,75,100,100

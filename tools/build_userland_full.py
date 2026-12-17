@@ -1057,6 +1057,22 @@ def main() -> int:
         fail_text.append(f"=== {vp} ===\n{msg.strip()}\n")
     fail_log.write_text("\n".join(fail_text))
 
+    print("=== Building X11R6 + XRandR (Xfbdev, libX11, twm, xterm, xrandr, xsetroot, xclock, xinit) ===")
+    subprocess.run(
+        [
+            "make",
+            "-C",
+            str(ROOT),
+            "-f",
+            "x11/x11.mk",
+            f"TOPDIR={ROOT}",
+            f"ROOTFS_FULL={ROOTFS_FULL}",
+            f"XBUILD={BUILD / 'x11'}",
+            "x11-rv32",
+        ],
+        check=True,
+    )
+
     print("=== Step 4/4: Generating rootfs_full.manifest ===")
     manifest_out = BUILD / "rootfs_full.manifest"
     generate_manifest(manifest_out)

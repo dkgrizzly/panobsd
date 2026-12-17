@@ -20,5 +20,10 @@ PanoBSD supports three concurrent console paths cleanly:
   - **Keyboard (`ukbd0` -> VT100 / `/dev/wskbd` or raw scan/key events)**: Feeds the active VT100 console tty or detaches to raw key events for X11.
   - **Mouse (`ums0` -> `/dev/ums0`)**: Decodes boot + full HID relative mouse (`dx`, `dy`, buttons, vertical/horizontal wheel), updates hardware cursor position when active in GUI/X11, and delivers standard 3-byte/5-byte mouse packets (`IMPS/2` or BSD `mouse` protocol) to X11.
 
-## 4. Long-Term X11 Path (M8)
-With U-mode VM + `mmap(/dev/fb0)` + uncached PTEs + `ukbd0`/`ums0` + BSD Unix domain sockets, a static **KDrive / Xfbdev** server can run directly in U-mode without modifying the kernel display architecture established in M4.
+## 4. X11 Stack Architecture (M8)
+With U-mode VM, `mmap(/dev/fb0)`, uncached PTEs, `ukbd0`/`ums0`, and BSD Unix/IPv4 sockets, PanoBSD runs a native U-mode **X11R6** stack (`Xfbdev`) without modifying the M4 kernel display contract:
+- **Display & Acceleration**: Defaults to `16bpp` `RGB565` (with `-depth 24|32` `XRGB8888` option), using `KDSETMODE` (`KD_GRAPHICS` / `KD_TEXT`), `EDID`, `FBIOSET_MODE` (wired to **RANDR**), `FBIO_BLIT_FILL`/`FBIO_BLIT_COPY`, and `FBIO_CURSOR_SET`/`FBIO_CURSOR_MOVE`.
+- **Fonts**: Supports built-in `8x16`/`cursor` fallback, local BDF/PCF loading (`fonts.dir` / `fonts.alias` in `/usr/X11R6/lib/X11/fonts/misc/`), XFS v2 TCP font servers (`-fp tcp/<host>:7100`, `xset`), and a standalone `xfs` daemon (`/etc/X11/fs/config`).
+- **Authentication & Access Control**: `libXau.a` reads `$XAUTHORITY` / `~/.Xauthority` for `MIT-MAGIC-COOKIE-1` and FIPS-46 DES `XDM-AUTHORIZATION-1` (192-bit encrypted setup packets with replay cache), managed via `xauth`, `xhost`, and `startx`.
+- **XDMCP & Login**: `Xfbdev` implements UDP port 177 `-query`, `-broadcast`, `-indirect`, `-from`, `-port`, `-once`, KeepAlive/Alive, and session reset; standalone `xdm` provides both a graphical local `getpwnam`+`crypt` login greeter and an XDMCP UDP responder.
+- **Modern Remote Client Extensions**: Implements `BIG-REQUESTS`, `XKEYBOARD` v1.0, and `RENDER` v0.11 (`PictOpClear/Src/Over/In/Atop` Porter-Duff alpha blending, trapezoids, and `GlyphSet` glyph compositing) alongside core bitmap/clip/color/cursor/selection requests.
