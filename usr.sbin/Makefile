@@ -27,6 +27,8 @@ SUBDIR+=config.new eeprom timed
 SUBDIR+=config iostat timed
 .elif ${MACHINE} == "vax"
 SUBDIR+=bad144 config iostat timed
+.elif ${MACHINE} == "riscv"
+SUBDIR+=config iostat timed
 .endif
 
 .include <bsd.subdir.mk>

@@ -806,7 +806,7 @@ static struct tab *
 		 lookup __P((struct tab *, char *));
 static void	 sizecmd __P((char *));
 static void	 toolong __P((int));
-static int	 yylex __P((void));
+int		 yylex __P((void));
 
 static struct tab *
 lookup(p, cmd)
@@ -914,7 +914,7 @@ toolong(signo)
 	dologout(1);
 }
 
-static int
+int
 yylex()
 {
 	static int cpos, state;

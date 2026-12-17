@@ -58,6 +58,8 @@ static char sccsid[] = "@(#)vmstat.c	8.2 (Berkeley) 1/12/94";
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
+#undef PC
+#undef SR
 #include "systat.h"
 #include "extern.h"
 

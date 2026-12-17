@@ -34,7 +34,7 @@
  */
 
 #if !defined(hp300) && !defined(tahoe) && !defined(vax) && \
-	!defined(luna68k) && !defined(mips)
+	!defined(luna68k) && !defined(mips) && !defined(__riscv)
 char *defdrives[] = { 0 };
 #endif
 
@@ -240,3 +240,17 @@ read_names()
 	return (1);
 }
 #endif /* mips */
+
+#if defined(__riscv)
+char *defdrives[] = { "sd0", "sd1", 0 };
+
+static int
+read_names()
+{
+	int i;
+
+	for (i = 0; i < dk_ndrive && defdrives[i] != 0; i++)
+		dr_name[i] = defdrives[i];
+	return (1);
+}
+#endif /* __riscv */

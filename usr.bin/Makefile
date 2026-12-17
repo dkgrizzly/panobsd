@@ -48,6 +48,8 @@ SUBDIR+=cmp ld look tail vmstat.sparc
 SUBDIR+=systat vmstat
 .elif	${MACHINE} == "vax"
 SUBDIR+=systat vmstat
+.elif	${MACHINE} == "riscv"
+SUBDIR+=cmp look systat tail vmstat
 .endif
 
 .include <bsd.subdir.mk>

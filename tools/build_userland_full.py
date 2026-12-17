@@ -109,9 +109,11 @@ PROTECTED_BINS = {
 }
 
 SKIP_DIRS = {
+    ("bin", "ash"),            # duplicate of core /bin/sh
     ("usr.bin", "grep"),       # handled via subdir usr.bin/grep/egrep
     ("usr.bin", "diff"),       # handled via subdir usr.bin/diff/{diff,diff3}
     ("usr.bin", "vi"),         # handled via subdir usr.bin/vi/common
+    ("usr.sbin", "timed"),     # handled via subdirs usr.sbin/timed/{timed,timedc}
     ("games", "xneko"),        # X11
     ("games", "xroach"),       # X11
 }
@@ -120,7 +122,7 @@ EXTRA_SUBDIRS = {
     ("bin", None): [],
     ("sbin", None): [],
     ("usr.bin", None): ["grep/egrep", "diff/diff", "diff/diff3", "vi/common"],
-    ("usr.sbin", None): [],
+    ("usr.sbin", None): ["timed/timed", "timed/timedc"],
     ("libexec", None): [],
     ("games", None): [],
 }
@@ -402,9 +404,13 @@ def build_all_libs() -> None:
         [f"-I{lk_dir}", f"-I{ROOT / 'sys'}", "-DLIBC_SCCS"],
     )
 
-    # 13. Extra libc symbols needed by full userland (getloadavg, getipnodebyaddr/name6)
+    # 13. Extra libc symbols needed by full userland (getloadavg, name6, getnetgrent)
     extra_libc_objs: List[Path] = []
-    for extra_src in [ROOT / "lib" / "libc" / "gen" / "getloadavg.c", ROOT / "lib" / "libc" / "net" / "name6.c"]:
+    for extra_src in [
+        ROOT / "lib" / "libc" / "gen" / "getloadavg.c",
+        ROOT / "lib" / "libc" / "gen" / "getnetgrent.c",
+        ROOT / "lib" / "libc" / "net" / "name6.c",
+    ]:
         if extra_src.exists():
             eobj = UBUILD / "libobjs" / "libc_extra" / (extra_src.stem + ".o")
             ok, msg = compile_obj(extra_src, eobj, [])
@@ -425,7 +431,7 @@ def build_all_libs() -> None:
         letc_vm = parse_makefile(letc_dir / "Makefile")
         letc_srcs = [letc_dir / s for s in expand_vars(letc_vm.get("SRCS", []), letc_vm, letc_dir) if (letc_dir / s).exists()]
         if letc_srcs:
-            build_static_lib("elftc", letc_srcs, [f"-I{letc_dir}"])
+            build_static_lib("elftc", letc_srcs, [f"-I{letc_dir}", '-DGITCOUNT="0"'])
     except Exception as exc:
         print(f"Note: optional libelftc skipped: {exc}")
 
@@ -481,6 +487,18 @@ def build_all_libs() -> None:
         print(f"Note: optional libarchive skipped: {exc}")
 
 
+def eval_mk_cond(expr: str) -> bool:
+    s = re.sub(r"\s+", " ", expr.strip())
+    while len(s) >= 2 and s[0] == "(" and s[-1] == ")":
+        s = s[1:-1].strip()
+    m = re.match(r'^\$\{MACHINE\}\s*==\s*"([^"]+)"$', s)
+    if m:
+        return m.group(1) == "riscv"
+    if re.match(r'^\$\{HOSTPROG(?::U)?\}\s*==\s*""$', s):
+        return True
+    return False
+
+
 def parse_makefile(mk_path: Path) -> Dict[str, object]:
     raw = mk_path.read_text(errors="replace")
     # Join backslash continuations
@@ -498,21 +516,42 @@ def parse_makefile(mk_path: Path) -> Dict[str, object]:
         lines.append(cur)
 
     vars_map: Dict[str, List[str]] = {}
-    in_ignored_cond = 0
+    # Stack frames: [parent_active, branch_taken, cur_active]
+    cond_stack: List[List[bool]] = []
     for line in lines:
         st = line.strip()
         if not st or st.startswith("#"):
             continue
-        if st.startswith(".if") or st.startswith(".ifdef") or st.startswith(".ifndef"):
-            in_ignored_cond += 1
+        if st.startswith(".ifdef") or st.startswith(".ifndef"):
+            parent = all(f[2] for f in cond_stack)
+            cond_stack.append([parent, False, False])
+            continue
+        if st.startswith(".if"):
+            parent = all(f[2] for f in cond_stack)
+            cur_act = parent and eval_mk_cond(st[3:])
+            cond_stack.append([parent, cur_act, cur_act])
+            continue
+        if st.startswith(".elif"):
+            if cond_stack:
+                frame = cond_stack[-1]
+                cur_act = frame[0] and (not frame[1]) and eval_mk_cond(st[5:])
+                frame[2] = cur_act
+                if cur_act:
+                    frame[1] = True
+            continue
+        if st.startswith(".else"):
+            if cond_stack:
+                frame = cond_stack[-1]
+                cur_act = frame[0] and (not frame[1])
+                frame[2] = cur_act
+                if cur_act:
+                    frame[1] = True
             continue
         if st.startswith(".endif"):
-            in_ignored_cond = max(0, in_ignored_cond - 1)
+            if cond_stack:
+                cond_stack.pop()
             continue
-        if st.startswith(".elif") or st.startswith(".else"):
-            continue
-        if in_ignored_cond > 0:
-            # Skip conditional blocks like .if ${MACHINE} == ...
+        if cond_stack and not cond_stack[-1][2]:
             continue
         mp = re.match(r"^\.PATH\s*:\s*(.*)$", st)
         if mp:
@@ -543,8 +582,12 @@ def parse_makefile(mk_path: Path) -> Dict[str, object]:
 def expand_vars(toks: List[str], vars_map: Dict[str, List[str]], curdir: Path) -> List[str]:
     out: List[str] = []
     for t in toks:
-        t = t.replace("${.CURDIR}", str(curdir)).replace("$(.CURDIR)", str(curdir))
-        t = re.sub(r"\$\{([A-Za-z0-9_]+)\}|\$\(([A-Za-z0-9_]+)\)", lambda m: " ".join(vars_map.get(m.group(1) or m.group(2), [])), t)
+        for _ in range(3):
+            nxt = t.replace("${.CURDIR}", str(curdir)).replace("$(.CURDIR)", str(curdir))
+            nxt = re.sub(r"\$\{([A-Za-z0-9_]+)\}|\$\(([A-Za-z0-9_]+)\)", lambda m: " ".join(vars_map.get(m.group(1) or m.group(2), [])), nxt)
+            if nxt == t:
+                break
+            t = nxt
         t = t.replace("-I/sys", f"-I{ROOT / 'sys'}")
         if t.startswith("-I") and len(t) > 2:
             incp = Path(t[2:])
@@ -678,6 +721,36 @@ def prepare_special(cat: str, sd: str, src_dir: Path, work_dir: Path) -> Optiona
         srcs = [work_dir / "bc.c", work_dir / "scan.c"]
         return ("bc", srcs, [f"-I{work_dir}", f"-I{src_dir}"], ["-ledit", "-ltermcap", "-ll"], [])
 
+    if (cat, sd) == ("usr.bin", "kdump"):
+        ioctl_lines = [
+            "#include <sys/param.h>",
+            "#include <sys/socket.h>",
+            "#include <sys/socketvar.h>",
+            "#include <net/route.h>",
+            "#include <net/if.h>",
+            "#include <sys/termios.h>",
+            "#define COMPAT_43",
+            "#include <sys/ioctl.h>",
+            "",
+            "char *ioctlname(int val) {",
+        ]
+        seen_ioctls: Set[str] = set()
+        for hdr in ("ioctl.h", "ttycom.h", "filio.h", "sockio.h"):
+            hp = ROOT / "sys" / "sys" / hdr
+            if not hp.exists():
+                continue
+            for line in hp.read_text(errors="replace").splitlines():
+                m = re.match(r"^\s*#\s*define\s+((?:TIO|FIO|SIO|OSIO)[A-Z0-9_]*)\s+_IO", line)
+                if m and m.group(1) not in seen_ioctls:
+                    name = m.group(1)
+                    seen_ioctls.add(name)
+                    ioctl_lines.append(f'\tif (val == {name}) return ("{name}");')
+        ioctl_lines.append("\treturn (NULL);")
+        ioctl_lines.append("}")
+        (work_dir / "ioctl.c").write_text("\n".join(ioctl_lines) + "\n")
+        ktrace_dir = src_dir.parent / "ktrace"
+        return ("kdump", [src_dir / "kdump.c", work_dir / "ioctl.c", ktrace_dir / "subr.c"], [f"-I{src_dir}", f"-I{ktrace_dir}", f"-I{work_dir}"], [], [])
+
     return None
 
 
@@ -746,6 +819,8 @@ def build_one_prog(cat: str, sd: str, src_dir: Path) -> Tuple[str, bool, str, Li
         ]
         if (cat, sd) == ("usr.bin", "whatis") and (src_dir.parent / "man") not in search_dirs:
             search_dirs.append(src_dir.parent / "man")
+        if cat == "sbin" and sd.startswith("mount_") and (ROOT / "sbin" / "mount") not in search_dirs:
+            search_dirs.append(ROOT / "sbin" / "mount")
         # Clean -I paths from .PATH
         for sd_p in search_dirs[1:]:
             extra_cflags.append(f"-I{sd_p}")
@@ -769,6 +844,16 @@ def build_one_prog(cat: str, sd: str, src_dir: Path) -> Tuple[str, bool, str, Li
         if not raw_srcs:
             # Default BSD <bsd.prog.mk> source is ${PROG}.c
             raw_srcs = [f"{prog}.c"]
+        raw_stems = {Path(s).stem for s in raw_srcs}
+        for ob in expand_vars(vm.get("OBJS", []), vm, src_dir):
+            if ob.endswith(".o"):
+                stem = Path(ob).stem
+                if stem not in raw_stems:
+                    for ext in (".y", ".l", ".c"):
+                        if any((d / f"{stem}{ext}").exists() for d in search_dirs):
+                            raw_srcs.append(f"{stem}{ext}")
+                            raw_stems.add(stem)
+                            break
         srcs = resolve_yacc_lex(src_dir, work_dir, raw_srcs, search_dirs)
         if not srcs:
             return (f"{cat}/{sd}", False, "no sources found", [])
