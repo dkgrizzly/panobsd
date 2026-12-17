@@ -367,21 +367,28 @@ boot(int howto)
         savectx(&p->p_addr->u_pcb);
 
     boothowto = howto;
-    if (!(howto & RB_NOSYNC) && waittime < 0) {
+    if (panicstr == 0 && !(howto & RB_NOSYNC) && waittime < 0) {
         waittime = 0;
         spl0();
         printf("syncing disks... ");
-        if (panicstr == 0)
-            vnode_pager_umount(NULL);
+        vnode_pager_umount(NULL);
         sync(p, NULL, NULL);
-        if (panicstr == 0)
-            vfs_unmountall();
+        vfs_unmountall();
         printf("done\n");
         resettodr();
     }
 
     splhigh();
     if (!(howto & RB_HALT)) {
+        if (panicstr != 0) {
+            int sec;
+            printf("\nPanic: holding 20s before reboot...\n");
+            for (sec = 0; sec < 20; sec++) {
+                u_int32_t t0 = PANO_TIME_US_LO;
+                while ((u_int32_t)(PANO_TIME_US_LO - t0) < 1000000u)
+                    ;
+            }
+        }
         printf("rebooting...\n");
         PANO_SOFT_RESET = PANO_SOFT_RESET_MAGIC;
     }

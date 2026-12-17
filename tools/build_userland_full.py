@@ -881,9 +881,9 @@ def generate_manifest(out_manifest: Path) -> None:
         rel_dir = cur_p.relative_to(ROOTFS_FULL)
         if str(rel_dir) != ".":
             vfs_dir = "/" + rel_dir.as_posix()
-            mode = os.stat(cur_p).st_mode & 0o7777
+            mode = 0o1777 if vfs_dir == "/tmp" else 0o755
             lines.append(f"dir {vfs_dir}")
-            lines.append(f"mode {mode:#05o}")
+            lines.append(f"mode 0{mode:03o}")
         for fn in files:
             fp = cur_p / fn
             st = os.lstat(fp)
@@ -899,8 +899,9 @@ def generate_manifest(out_manifest: Path) -> None:
                     lines.append(f"target {seen_inodes[key]}")
                 else:
                     seen_inodes[key] = vfs_file
+                    fmode = ((st.st_mode & 0o6000) | 0o755) if (st.st_mode & 0o111) else 0o644
                     lines.append(f"file {vfs_file}")
-                    lines.append(f"mode {st.st_mode & 0o7777:#05o}")
+                    lines.append(f"mode 0{fmode:03o}")
 
     lines.append("")
     lines.extend(dev_lines)

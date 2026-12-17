@@ -89,6 +89,7 @@ ffs_mountroot()
     struct mount *mp;
     struct proc *p = curproc;   /* XXX */
     struct ufsmount *ump;
+    const char *rname = "root_device";
     int error;
 
     /*
@@ -102,16 +103,16 @@ ffs_mountroot()
 #ifdef __riscv
     {
         extern char root_devname[];
-        const char *rname = (root_devname[0] != '\0') ? root_devname : "root_device";
-        error = vfs_rootmountalloc("ufs", (char *)rname, &mp);
+        if (root_devname[0] != '\0')
+            rname = root_devname;
     }
-#else
-    error = vfs_rootmountalloc("ufs", "root_device", &mp);
 #endif
+    error = vfs_rootmountalloc("ufs", (char *)rname, &mp);
     if (error)
         return (error);
     error = ffs_mountfs(rootvp, mp, p);
     if (error) {
+        printf("ffs_mountroot: mount %s failed (errno=%d)\n", rname, error);
         mp->mnt_vfc->vfc_refcount--;
         vfs_unbusy(mp, p);
         free(mp, M_MOUNT);
@@ -483,27 +484,40 @@ ffs_mountfs(devvp, mp, p)
 
     ronly = (mp->mnt_flag & MNT_RDONLY) != 0;
     error = VOP_OPEN(devvp, ronly ? FREAD : FREAD|FWRITE, FSCRED, p);
-    if (error)
+    if (error) {
+        if (devvp == rootvp)
+            printf("ffs_mountfs(root): open failed (%d)\n", error);
         return (error);
+    }
     size = DEV_BSIZE;
 
     bp = NULL;
     ump = NULL;
     error = bread(devvp, (ufs_daddr_t)(SBOFF/size), SBSIZE, cred, &bp);
-    if (error)
+    if (error) {
+        if (devvp == rootvp)
+            printf("ffs_mountfs(root): bread sb failed (%d)\n", error);
         goto out;
+    }
     fs = (struct fs *)bp->b_data;
     if (fs->fs_magic != FS_MAGIC || fs->fs_bsize > MAXBSIZE ||
         fs->fs_bsize < sizeof(struct fs)) {
+        if (devvp == rootvp)
+            printf("ffs_mountfs(root): bad sb magic=0x%x bsize=%d\n",
+                fs->fs_magic, fs->fs_bsize);
         error = EINVAL;     /* XXX needs translation */
         goto out;
     }
     if (fs->fs_inodefmt < FS_44INODEFMT) {
+        if (devvp == rootvp)
+            printf("ffs_mountfs(root): bad inodefmt=%d\n", fs->fs_inodefmt);
         error = EINVAL;     /* incompatible format */
         goto out;
     }
     /* XXX updating 4.2 FFS superblocks trashes rotational layout tables */
     if (fs->fs_postblformat == FS_42POSTBLFMT && !ronly) {
+        if (devvp == rootvp)
+            printf("ffs_mountfs(root): rofs postblfmt\n");
         error = EROFS;          /* needs translation */
         goto out;
     }
@@ -530,6 +544,8 @@ ffs_mountfs(devvp, mp, p)
             size = (blks - i) * fs->fs_fsize;
         error = bread(devvp, fsbtodb(fs, fs->fs_csaddr + i), size, cred, &bp);
         if (error) {
+            if (devvp == rootvp)
+                printf("ffs_mountfs(root): bread csum failed (%d)\n", error);
             free(base, M_UFSMNT);
             goto out;
         }
