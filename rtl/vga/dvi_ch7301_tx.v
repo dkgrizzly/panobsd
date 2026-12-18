@@ -52,7 +52,7 @@ module dvi_ch7301_tx #(
     assign dvi_data  = pix_clk ? d0_q : d1_q;
 `else
     reg        hs_p = 1'b0, vs_p = 1'b0, de_p = 1'b0;
-    reg [11:0] d0_q = 12'd0, d1_q = 12'd0;
+    (* keep = "true", S = "TRUE" *) reg [11:0] d0_q = 12'd0, d1_q = 12'd0;
     (* IOB = "TRUE", keep = "true" *) reg hs_q = 1'b0, vs_q = 1'b0, de_q = 1'b0;
 
     always @(posedge pix_clk) begin
