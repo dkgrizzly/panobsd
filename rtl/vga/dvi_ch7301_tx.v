@@ -52,22 +52,26 @@ module dvi_ch7301_tx #(
     assign dvi_data  = pix_clk ? d0_q : d1_q;
 `else
     reg        hs_p = 1'b0, vs_p = 1'b0, de_p = 1'b0;
-    wire [11:0] d0_q, d1_q;
+    reg        hs_p2 = 1'b0, vs_p2 = 1'b0, de_p2 = 1'b0;
+    wire [11:0] d0_p, d1_p, d0_q, d1_q;
 
     always @(posedge pix_clk) begin
-        hs_p <= hsync_in;
-        vs_p <= vsync_in;
-        de_p <= de_in;
+        hs_p  <= hsync_in;
+        vs_p  <= vsync_in;
+        de_p  <= de_in;
+        hs_p2 <= hs_p;
+        vs_p2 <= vs_p;
+        de_p2 <= de_p;
     end
 
     (* IOB = "TRUE", keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_hs_fd (
-        .C(pix_clk), .CE(1'b1), .D(hs_p), .Q(dvi_hsync), .R(1'b0)
+        .C(pix_clk), .CE(1'b1), .D(hs_p2), .Q(dvi_hsync), .R(1'b0)
     );
     (* IOB = "TRUE", keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_vs_fd (
-        .C(pix_clk), .CE(1'b1), .D(vs_p), .Q(dvi_vsync), .R(1'b0)
+        .C(pix_clk), .CE(1'b1), .D(vs_p2), .Q(dvi_vsync), .R(1'b0)
     );
     (* IOB = "TRUE", keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_de_fd (
-        .C(pix_clk), .CE(1'b1), .D(de_p), .Q(dvi_de), .R(1'b0)
+        .C(pix_clk), .CE(1'b1), .D(de_p2), .Q(dvi_de), .R(1'b0)
     );
 
     ODDR2 #(.DDR_ALIGNMENT("C0"), .INIT(1'b0), .SRTYPE("ASYNC")) u_dvi_clkp (
@@ -87,11 +91,17 @@ module dvi_ch7301_tx #(
     genvar i;
     generate
         for (i = 0; i < 12; i = i + 1) begin : gen_dvi_ddr
+            (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_d0_p (
+                .C(pix_clk), .CE(1'b1), .D(ddr_d0[i]), .Q(d0_p[i]), .R(1'b0)
+            );
+            (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_d1_p (
+                .C(pix_clk), .CE(1'b1), .D(ddr_d1[i]), .Q(d1_p[i]), .R(1'b0)
+            );
             (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_d0_fd (
-                .C(pix_clk), .CE(1'b1), .D(ddr_d0[i]), .Q(d0_q[i]), .R(1'b0)
+                .C(pix_clk), .CE(1'b1), .D(d0_p[i]), .Q(d0_q[i]), .R(1'b0)
             );
             (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_d1_fd (
-                .C(pix_clk), .CE(1'b1), .D(ddr_d1[i]), .Q(d1_q[i]), .R(1'b0)
+                .C(pix_clk), .CE(1'b1), .D(d1_p[i]), .Q(d1_q[i]), .R(1'b0)
             );
             ODDR2 #(.DDR_ALIGNMENT("C0"), .INIT(1'b0), .SRTYPE("ASYNC")) u_dvi_d (
                 .Q(dvi_data[i]), .C0(pix_clk), .C1(~pix_clk), .CE(1'b1),
