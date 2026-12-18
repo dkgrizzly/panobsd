@@ -51,18 +51,16 @@ module dvi_ch7301_tx #(
     assign dvi_clk_n = HAS_CLK_N ? ~pix_clk_90 : 1'b0;
     assign dvi_data  = pix_clk ? d0_q : d1_q;
 `else
-    reg        hs_p = 1'b0, vs_p = 1'b0, de_p = 1'b0;
-    reg        hs_p2 = 1'b0, vs_p2 = 1'b0, de_p2 = 1'b0;
+    wire        hs_p, vs_p, de_p;
+    wire        hs_p2, vs_p2, de_p2;
     wire [11:0] d0_p, d1_p, d0_q, d1_q;
 
-    always @(posedge pix_clk) begin
-        hs_p  <= hsync_in;
-        vs_p  <= vsync_in;
-        de_p  <= de_in;
-        hs_p2 <= hs_p;
-        vs_p2 <= vs_p;
-        de_p2 <= de_p;
-    end
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_hs_p  (.C(pix_clk), .CE(1'b1), .D(hsync_in), .Q(hs_p),  .R(1'b0));
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_vs_p  (.C(pix_clk), .CE(1'b1), .D(vsync_in), .Q(vs_p),  .R(1'b0));
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_de_p  (.C(pix_clk), .CE(1'b1), .D(de_in),    .Q(de_p),  .R(1'b0));
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_hs_p2 (.C(pix_clk), .CE(1'b1), .D(hs_p),     .Q(hs_p2), .R(1'b0));
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_vs_p2 (.C(pix_clk), .CE(1'b1), .D(vs_p),     .Q(vs_p2), .R(1'b0));
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_de_p2 (.C(pix_clk), .CE(1'b1), .D(de_p),     .Q(de_p2), .R(1'b0));
 
     (* IOB = "TRUE", keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_hs_fd (
         .C(pix_clk), .CE(1'b1), .D(hs_p2), .Q(dvi_hsync), .R(1'b0)
