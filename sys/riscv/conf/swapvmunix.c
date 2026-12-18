@@ -5,11 +5,12 @@
 #include <sys/systm.h>
 #include <sys/conf.h>
 #include <machine/bootinfo.h>
+#include <machine/nfs_boot.h>
 
 dev_t   rootdev = makedev(0, 0);    /* md0a */
 dev_t   dumpdev = NODEV;
 int     nswap = 0;
-char    root_devname[32] = "/dev/md0a";
+char    root_devname[128] = "/dev/md0a";
 
 struct swdevt swdevt[] = {
     { makedev(0, 1), 0, 0 },    /* md0b or sd0 swap */
@@ -17,6 +18,7 @@ struct swdevt swdevt[] = {
 };
 
 extern int ffs_mountroot __P((void));
+extern int nfs_mountroot __P((void));
 extern int (*mountroot) __P((void));
 extern int sd_unit_present __P((int));
 extern int sd_wait_unit __P((int, int));
@@ -59,7 +61,17 @@ setconf(void)
 
     if (bootinfo_valid && bootinfo.bootargs[0] != '\0') {
         const char *r = find_bootarg_val(bootinfo.bootargs, "root=");
-        if (r && str_starts_with(r, "sd0")) {
+        if (r && str_starts_with(r, "nfs") &&
+            (r[3] == '\0' || r[3] == ' ' || r[3] == '\t')) {
+            if (nfs_boot_configure() == 0) {
+                mountroot = nfs_mountroot;
+                rootdev = NODEV;
+                nfs_boot_format_spec(root_devname, sizeof(root_devname));
+                printf("root on nfs %s\n", root_devname);
+            } else {
+                printf("root=nfs requested but nfsroot/network config incomplete, falling back to md0a\n");
+            }
+        } else if (r && str_starts_with(r, "sd0")) {
             int part = 1;
             char pc = r[3];
             if (pc >= 'a' && pc <= 'd')

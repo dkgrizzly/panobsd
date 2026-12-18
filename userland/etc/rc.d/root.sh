@@ -11,6 +11,9 @@ stop_cmd=":"
 
 root_start()
 {
+	if is_nfs_root; then
+		return 0
+	fi
 	/sbin/mount -u -w /
 }
 

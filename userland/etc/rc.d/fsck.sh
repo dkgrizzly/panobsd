@@ -34,6 +34,10 @@ fsck_start()
 {
 	local _rootdev _tok
 
+	if is_nfs_root; then
+		return 0
+	fi
+
 	if fstab_has_entries; then
 		fsck_pass 1
 		fsck_pass 2

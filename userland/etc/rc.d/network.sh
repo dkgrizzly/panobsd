@@ -18,13 +18,16 @@ network_start()
 	fi
 
 	for _if in $network_interfaces; do
+		if is_nfs_root && [ "$_if" = "pano0" ]; then
+			continue
+		fi
 		eval "_args=\"\$ifconfig_${_if}\""
 		if [ -n "$_args" ]; then
 			/sbin/ifconfig "$_if" $_args
 		fi
 	done
 
-	if [ -n "$defaultroute" ] && [ -x /sbin/route ]; then
+	if ! is_nfs_root && [ -n "$defaultroute" ] && [ -x /sbin/route ]; then
 		/sbin/route add default "$defaultroute"
 	fi
 	return 0

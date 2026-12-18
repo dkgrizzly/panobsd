@@ -194,6 +194,23 @@ static int split_tokens(char *line, char *argv[], int max_args)
     return argc;
 }
 
+static int bootargs_has_nfs_root(const char *s)
+{
+    if (!s)
+        return 0;
+    const char *p = s;
+    while (*p) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (strncmp(p, "root=nfs", 8) == 0 &&
+            (p[8] == '\0' || p[8] == ' ' || p[8] == '\t'))
+            return 1;
+        while (*p && *p != ' ' && *p != '\t')
+            p++;
+    }
+    return 0;
+}
+
 static int execute_boot(const char *src_override, uint32_t tftp_srv_override, uint16_t tftp_port_override)
 {
     const char *src = (src_override && src_override[0]) ? src_override : g_cfg.boot_source;
@@ -267,6 +284,9 @@ static int execute_boot(const char *src_override, uint32_t tftp_srv_override, ui
         panoboot_printf("ELF load failed (%d)\n", erc);
         return -2;
     }
+
+    if (bootargs_has_nfs_root(g_cfg.bootargs) && !net_boot_is_ready())
+        apply_static_or_dhcp_wait(5000u);
 
     volatile panobsd_bootinfo_t *bi = (volatile panobsd_bootinfo_t *)(uintptr_t)PANOBSD_BOOTINFO_ADDR;
     memset((void *)bi, 0, sizeof(*bi));
@@ -591,7 +611,8 @@ void panoboot_main(void)
     load_config_from_spifs();
 
     // Skip blocking 2.5s PHY wait and USB init when immediate SPIFS autoboot is requested (fast sim boot)
-    int fast_autoboot = (g_cfg.autoboot && g_cfg.timeout == 0u && strcmp(g_cfg.boot_source, "spifs") == 0);
+    int nfs_root = bootargs_has_nfs_root(g_cfg.bootargs);
+    int fast_autoboot = (!nfs_root && g_cfg.autoboot && g_cfg.timeout == 0u && strcmp(g_cfg.boot_source, "spifs") == 0);
     int wait_ms = fast_autoboot ? 0 : 2500;
     if (!fast_autoboot) {
         usb_kbd_init();

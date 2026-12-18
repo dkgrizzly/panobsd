@@ -152,6 +152,7 @@ MD_SRCS := \
 	sys/riscv/riscv/cons.c \
 	sys/riscv/riscv/machdep.c \
 	sys/riscv/riscv/mem.c \
+	sys/riscv/riscv/nfs_boot_pano.c \
 	sys/riscv/riscv/pmap.c \
 	sys/riscv/riscv/sys_machdep.c \
 	sys/riscv/riscv/sysctl.c \

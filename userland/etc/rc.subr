@@ -164,6 +164,32 @@ fstab_has_mount()
 	return 1
 }
 
+is_nfs_root()
+{
+	case "${_rc_is_nfs_root:-}" in
+	YES) return 0 ;;
+	NO)  return 1 ;;
+	esac
+	if [ -x /usr/bin/bootargs ]; then
+		case " `/usr/bin/bootargs` " in
+		*" root=nfs "*)
+			_rc_is_nfs_root=YES
+			return 0
+			;;
+		esac
+	fi
+	if [ -x /sbin/mount ]; then
+		case "`/sbin/mount`" in
+		*" on / (nfs"*|*" on / type nfs"*)
+			_rc_is_nfs_root=YES
+			return 0
+			;;
+		esac
+	fi
+	_rc_is_nfs_root=NO
+	return 1
+}
+
 run_rc_script()
 {
 	local _file _arg

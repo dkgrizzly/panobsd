@@ -13,6 +13,9 @@ stop_cmd=":"
 
 dhclient_start()
 {
+	if is_nfs_root; then
+		return 0
+	fi
 	[ -x /sbin/dhclient ] || return 0
 	/sbin/dhclient ${dhclient_flags:-pano0}
 }

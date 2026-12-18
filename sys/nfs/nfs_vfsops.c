@@ -64,6 +64,10 @@
 #include <nfs/nfsm_subs.h>
 #include <nfs/nfsdiskless.h>
 #include <nfs/nqnfs.h>
+#ifdef __riscv__
+#include <machine/bootinfo.h>
+#include <machine/nfs_boot.h>
+#endif
 
 struct nfsstats nfsstats;
 static int nfs_sysctl(int *, u_int, void *, size_t *, void *, size_t,
@@ -93,7 +97,7 @@ struct vfsops nfs_vfsops = {
  * server for a diskless/dataless machine. It is initialized below just
  * to ensure that it is allocated to initialized data (.data not .bss).
  */
-struct nfs_diskless nfs_diskless = { { {0} } };
+struct nfsv3_diskless nfs_diskless = { { {0} } };
 int nfs_diskless_valid = 0;
 
 void nfs_disconnect __P((struct nfsmount *));
@@ -250,7 +254,7 @@ int
 nfs_mountroot()
 {
     struct mount *mp, *swap_mp;
-    struct nfs_diskless *nd = &nfs_diskless;
+    struct nfsv3_diskless *nd = &nfs_diskless;
     struct socket *so;
     struct vnode *vp;
     struct proc *p = curproc;       /* XXX */
@@ -265,10 +269,15 @@ nfs_mountroot()
     if (time.tv_sec == 0)
         time.tv_sec = 1;
 
-    /*
-     * XXX splnet, so networks will receive...
-     */
-    splnet();
+    spl0();
+
+#ifdef __riscv__
+    if (!nfs_diskless_valid) {
+        error = nfs_boot_init_net(nd);
+        if (error)
+            goto fail_fallback;
+    }
+#endif
 
 #ifdef notyet
     /* Set up swap credentials. */
@@ -307,8 +316,9 @@ nfs_mountroot()
             break;
     }
     if (error) {
-        printf("nfs_mountroot: SIOCAIFADDR: %d", error);
-        return (error);
+        printf("nfs_mountroot: SIOCAIFADDR: %d\n", error);
+        soclose(so);
+        goto fail_fallback;
     }
     soclose(so);
 
@@ -327,10 +337,18 @@ nfs_mountroot()
             (struct sockaddr *)&mask,
             RTF_UP | RTF_GATEWAY, (struct rtentry **)0);
         if (error) {
-            printf("nfs_mountroot: RTM_ADD: %d", error);
-            return (error);
+            printf("nfs_mountroot: RTM_ADD: %d\n", error);
+            goto fail_fallback;
         }
     }
+
+#ifdef __riscv__
+    if (!nfs_diskless_valid) {
+        error = nfs_boot_getfh(nd, p);
+        if (error)
+            goto fail_fallback;
+    }
+#endif
 
     swap_mp = NULL;
     if (nd->swap_nblks) {
@@ -339,11 +357,7 @@ nfs_mountroot()
          * swap file can be on a different server from the rootfs.
          */
         nd->swap_args.fh = nd->swap_fh;
-        /*
-         * If using nfsv3_diskless, replace NFSX_V2FH with
-         * nd->swap_fhsize.
-         */
-        nd->swap_args.fhsize = NFSX_V2FH;
+        nd->swap_args.fhsize = nd->swap_fhsize ? nd->swap_fhsize : NFSX_V2FH;
         l = ntohl(nd->swap_saddr.sin_addr.s_addr);
         sprintf(buf,"%ld.%ld.%ld.%ld:%s",
             (l >> 24) & 0xff, (l >> 16) & 0xff,
@@ -380,23 +394,25 @@ nfs_mountroot()
      * Create the rootfs mount point.
      */
     nd->root_args.fh = nd->root_fh;
-    /*
-     * If using nfsv3_diskless, replace NFSX_V2FH with nd->root_fhsize.
-     */
-    nd->root_args.fhsize = NFSX_V2FH;
-    l = ntohl(nd->swap_saddr.sin_addr.s_addr);
+    nd->root_args.fhsize = nd->root_fhsize ? nd->root_fhsize : NFSX_V2FH;
+    l = ntohl(nd->root_saddr.sin_addr.s_addr);
     sprintf(buf,"%ld.%ld.%ld.%ld:%s",
         (l >> 24) & 0xff, (l >> 16) & 0xff,
         (l >>  8) & 0xff, (l >>  0) & 0xff,nd->root_hostnam);
     printf("NFS ROOT: %s\n",buf);
-    error = nfs_mountdiskless(buf, "/", MNT_RDONLY,
+    error = nfs_mountdiskless(buf, "/",
+#ifdef __riscv__
+        nfs_boot_is_rdonly() ? MNT_RDONLY : 0,
+#else
+        MNT_RDONLY,
+#endif
         &nd->root_saddr, &nd->root_args, p, &vp, &mp);
     if (error) {
         if (swap_mp) {
-            mp->mnt_vfc->vfc_refcount--;
+            swap_mp->mnt_vfc->vfc_refcount--;
             free(swap_mp, M_MOUNT);
         }
-        return (error);
+        goto fail_fallback;
     }
 
     simple_lock(&mountlist_slock);
@@ -410,14 +426,26 @@ nfs_mountroot()
      * set hostname here and then let the "/etc/rc.xxx" files
      * mount the right /var based upon its preset value.
      */
-    bcopy(nd->my_hostnam, hostname, MAXHOSTNAMELEN);
-    hostname[MAXHOSTNAMELEN - 1] = '\0';
-    for (i = 0; i < MAXHOSTNAMELEN; i++)
-        if (hostname[i] == '\0')
-            break;
-    hostnamelen = i;
-    inittodr(ntohl(nd->root_time));
+    if (nd->my_hostnam[0] != '\0') {
+        bcopy(nd->my_hostnam, hostname, MAXHOSTNAMELEN);
+        hostname[MAXHOSTNAMELEN - 1] = '\0';
+        for (i = 0; i < MAXHOSTNAMELEN; i++)
+            if (hostname[i] == '\0')
+                break;
+        hostnamelen = i;
+    }
+    if (nd->root_time != 0)
+        inittodr(ntohl(nd->root_time));
     return (0);
+
+fail_fallback:
+#ifdef __riscv__
+    if (bootinfo_valid && bootinfo.ramdisk_size > 0) {
+        printf("nfs_mountroot failed (%d), falling back to md0a\n", error);
+        return (ffs_mountroot());
+    }
+#endif
+    return (error);
 }
 
 /*

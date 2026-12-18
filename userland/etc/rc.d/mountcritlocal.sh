@@ -12,6 +12,9 @@ stop_cmd=":"
 mountcritlocal_start()
 {
 	local _fs
+	if is_nfs_root; then
+		return 0
+	fi
 	for _fs in $critical_filesystems_local; do
 		if fstab_has_mount "$_fs"; then
 			/sbin/mount "$_fs"
