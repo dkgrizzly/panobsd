@@ -52,23 +52,23 @@ module dvi_ch7301_tx #(
     assign dvi_data  = pix_clk ? d0_q : d1_q;
 `else
     reg        hs_p = 1'b0, vs_p = 1'b0, de_p = 1'b0;
-    (* keep = "true", S = "TRUE" *) reg [11:0] d0_q = 12'd0, d1_q = 12'd0;
-    (* IOB = "TRUE", keep = "true" *) reg hs_q = 1'b0, vs_q = 1'b0, de_q = 1'b0;
+    wire [11:0] d0_q, d1_q;
 
     always @(posedge pix_clk) begin
         hs_p <= hsync_in;
         vs_p <= vsync_in;
         de_p <= de_in;
-        d0_q <= ddr_d0;
-        d1_q <= ddr_d1;
-        hs_q <= hs_p;
-        vs_q <= vs_p;
-        de_q <= de_p;
     end
 
-    assign dvi_hsync = hs_q;
-    assign dvi_vsync = vs_q;
-    assign dvi_de    = de_q;
+    (* IOB = "TRUE", keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_hs_fd (
+        .C(pix_clk), .CE(1'b1), .D(hs_p), .Q(dvi_hsync), .R(1'b0)
+    );
+    (* IOB = "TRUE", keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_vs_fd (
+        .C(pix_clk), .CE(1'b1), .D(vs_p), .Q(dvi_vsync), .R(1'b0)
+    );
+    (* IOB = "TRUE", keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_de_fd (
+        .C(pix_clk), .CE(1'b1), .D(de_p), .Q(dvi_de), .R(1'b0)
+    );
 
     ODDR2 #(.DDR_ALIGNMENT("C0"), .INIT(1'b0), .SRTYPE("ASYNC")) u_dvi_clkp (
         .Q(dvi_clk_p), .C0(pix_clk_90), .C1(~pix_clk_90), .CE(1'b1), .D0(1'b1), .D1(1'b0), .R(1'b0), .S(1'b0)
@@ -87,6 +87,12 @@ module dvi_ch7301_tx #(
     genvar i;
     generate
         for (i = 0; i < 12; i = i + 1) begin : gen_dvi_ddr
+            (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_d0_fd (
+                .C(pix_clk), .CE(1'b1), .D(ddr_d0[i]), .Q(d0_q[i]), .R(1'b0)
+            );
+            (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_d1_fd (
+                .C(pix_clk), .CE(1'b1), .D(ddr_d1[i]), .Q(d1_q[i]), .R(1'b0)
+            );
             ODDR2 #(.DDR_ALIGNMENT("C0"), .INIT(1'b0), .SRTYPE("ASYNC")) u_dvi_d (
                 .Q(dvi_data[i]), .C0(pix_clk), .C1(~pix_clk), .CE(1'b1),
                 .D0(d0_q[i]), .D1(d1_q[i]), .R(1'b0), .S(1'b0)

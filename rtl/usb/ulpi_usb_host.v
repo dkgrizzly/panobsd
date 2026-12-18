@@ -357,6 +357,9 @@ module ulpi_usb_host #(
     reg [11:0] chirp_k_cnt    = 12'd0;
     reg [11:0] chirp_byte_cnt = 12'd0;
     reg [4:0]  chirp_seg_cnt  = 5'd0;
+    reg        chirp_cmd_sent  = 1'b0;
+    reg        chirp_byte_last = 1'b0;
+    reg        chirp_seg_last  = 1'b0;
 
     reg [9:0]  u_rx_bytes  = 10'd0;
     reg [3:0]  u_rx_pid    = 4'd0;
@@ -437,8 +440,11 @@ module ulpi_usb_host #(
             u_phy_rseen    <= 1'b0;
             chirp_tmo      <= 21'd0;
             chirp_k_cnt    <= 12'd0;
-            chirp_byte_cnt <= 12'd0;
-            chirp_seg_cnt  <= 5'd0;
+            chirp_byte_cnt  <= 12'd0;
+            chirp_seg_cnt   <= 5'd0;
+            chirp_cmd_sent  <= 1'b0;
+            chirp_byte_last <= 1'b0;
+            chirp_seg_last  <= 1'b0;
             u_rx_bytes     <= 10'd0;
             u_rx_pid       <= 4'd0;
             u_rx_got_pid   <= 1'b0;
@@ -476,9 +482,9 @@ module ulpi_usb_host #(
 
             // Pipeline trace inputs by 1 cycle so ULPI IOB pads do not feed dbg_trace directly.
             dbg_nxt_q   <= ulpi_nxt;
-            dbg_stp_q   <= ulpi_stp;
+            dbg_stp_q   <= 1'b0;
             dbg_st_q    <= u_state;
-            dbg_tx_q    <= ulpi_tx_d;
+            dbg_tx_q    <= 8'd0;
             dbg_rx_q    <= ulpi_rx_d;
             dbg_idx_q   <= u_tx_idx[4:0];
             dbg_en_q    <= (u_state != U_IDLE) && !cmd_is_phy && !doing_sof;
@@ -675,8 +681,9 @@ module ulpi_usb_host #(
 
                 U_CHIRP_WAIT_K_END: begin
                     if (u_line_st == 2'b00) begin
-                        u_wait_tmo <= CHIRP_PRE_TX_GAP;
-                        u_state    <= U_CHIRP_TX_CMD;
+                        u_wait_tmo     <= CHIRP_PRE_TX_GAP;
+                        chirp_cmd_sent <= 1'b0;
+                        u_state        <= U_CHIRP_TX_CMD;
                     end else if (chirp_tmo == 21'd0) begin
                         u_hs_chirp_ok <= 1'b0;
                         u_rx_tmo      <= 1'b1;
@@ -689,27 +696,35 @@ module ulpi_usb_host #(
                 U_CHIRP_TX_CMD: begin
                     if (u_wait_tmo != 16'd0) begin
                         u_wait_tmo <= u_wait_tmo - 16'd1;
-                        if (u_wait_tmo == 16'd1 && ulpi_bus_idle)
-                            ulpi_tx_d <= 8'h40; // ULPI NOPID TX CMD
-                    end else if (ulpi_tx_d == 8'h00 && ulpi_bus_idle) begin
-                        ulpi_tx_d <= 8'h40;
+                        if (u_wait_tmo == 16'd1 && ulpi_bus_idle) begin
+                            ulpi_tx_d      <= 8'h40; // ULPI NOPID TX CMD
+                            chirp_cmd_sent <= 1'b1;
+                        end
+                    end else if (!chirp_cmd_sent && ulpi_bus_idle) begin
+                        ulpi_tx_d      <= 8'h40;
+                        chirp_cmd_sent <= 1'b1;
                     end else if (ulpi_tx_adv) begin
-                        ulpi_tx_d      <= 8'h00; // First Chirp-K byte
-                        chirp_byte_cnt <= 12'd1;
-                        chirp_seg_cnt  <= 5'd0;
-                        u_state        <= U_CHIRP_TX_DATA;
+                        ulpi_tx_d       <= 8'h00; // First Chirp-K byte
+                        chirp_byte_cnt  <= 12'd1;
+                        chirp_seg_cnt   <= 5'd0;
+                        chirp_byte_last <= (CHIRP_KJ_BYTES <= 12'd1);
+                        chirp_seg_last  <= (CHIRP_KJ_COUNT <= 5'd1);
+                        u_state         <= U_CHIRP_TX_DATA;
                     end
                 end
 
                 U_CHIRP_TX_DATA: begin
                     if (ulpi_tx_adv) begin
-                        if (chirp_byte_cnt < CHIRP_KJ_BYTES) begin
-                            ulpi_tx_d      <= chirp_seg_cnt[0] ? 8'hFF : 8'h00;
-                            chirp_byte_cnt <= chirp_byte_cnt + 12'd1;
-                        end else if ({1'b0, chirp_seg_cnt} + 6'd1 < {1'b0, CHIRP_KJ_COUNT}) begin
-                            chirp_seg_cnt  <= chirp_seg_cnt + 5'd1;
-                            chirp_byte_cnt <= 12'd1;
-                            ulpi_tx_d      <= chirp_seg_cnt[0] ? 8'h00 : 8'hFF;
+                        if (!chirp_byte_last) begin
+                            ulpi_tx_d       <= chirp_seg_cnt[0] ? 8'hFF : 8'h00;
+                            chirp_byte_cnt  <= chirp_byte_cnt + 12'd1;
+                            chirp_byte_last <= (chirp_byte_cnt + 12'd1 == CHIRP_KJ_BYTES);
+                        end else if (!chirp_seg_last) begin
+                            chirp_seg_cnt   <= chirp_seg_cnt + 5'd1;
+                            chirp_byte_cnt  <= 12'd1;
+                            chirp_byte_last <= (CHIRP_KJ_BYTES <= 12'd1);
+                            chirp_seg_last  <= ({1'b0, chirp_seg_cnt} + 6'd2 >= {1'b0, CHIRP_KJ_COUNT});
+                            ulpi_tx_d       <= chirp_seg_cnt[0] ? 8'h00 : 8'hFF;
                         end else begin
                             ulpi_tx_d  <= 8'h00;
                             ulpi_stp   <= 1'b1;
