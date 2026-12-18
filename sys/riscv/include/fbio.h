@@ -26,6 +26,7 @@
 #define PANO_FB_CAP_BLIT2D      0x00000001u
 #define PANO_FB_CAP_CURSOR      0x00000002u
 #define PANO_FB_CAP_DUAL_HEAD   0x00000004u
+#define PANO_FB_CAP_PALETTE     0x00000008u
 
 struct pano_fb_info {
     u_int32_t width;
@@ -108,6 +109,12 @@ struct pano_fb_head_mode {
     u_int32_t origin_y;    /* viewport Y offset (independent mode) */
 };
 
+struct pano_fb_palette {
+    u_int32_t start;       /* first CLUT entry (0..255) */
+    u_int32_t count;       /* number of entries (1..256) */
+    u_int32_t entries[256]; /* 0x00RRGGBB */
+};
+
 #define FBIOGET_INFO        _IOR('F', 1, struct pano_fb_info)
 #define FBIOSET_MODE        _IOWR('F', 2, struct pano_fb_mode)
 #define FBIO_BLIT_FILL      _IOW('F', 3, struct pano_fb_fill)
@@ -118,6 +125,8 @@ struct pano_fb_head_mode {
 #define FBIOGET_EDID        _IOR('F', 8, struct pano_fb_edid)
 #define FBIOGET_HEAD_INFO   _IOWR('F', 9, struct pano_fb_head_info)
 #define FBIOSET_HEAD_MODE   _IOWR('F', 10, struct pano_fb_head_mode)
+#define FBIOGET_PALETTE     _IOWR('F', 11, struct pano_fb_palette)
+#define FBIOSET_PALETTE     _IOW('F', 12, struct pano_fb_palette)
 
 #define KDSETMODE           _IOW('K', 10, int)
 #define KDGETMODE           _IOR('K', 11, int)

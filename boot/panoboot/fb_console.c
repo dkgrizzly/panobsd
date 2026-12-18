@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// PanoBoot Minimal DVI0 640x480@60 RGB565 Text Console & EDID I2C Prober
+// PanoBoot Mirrored Dual-Port 640x480@60 Paletted 8bpp Text Console & EDID I2C Prober
 
 #include "fb_console.h"
 #include "panoboot.h"
@@ -8,11 +8,11 @@
 
 #define FB_W      640u
 #define FB_H      480u
-#define FB_PITCH  1280u // 640 * 2 (RGB565)
+#define FB_PITCH  640u // 640 * 1 (8bpp paletted)
 #define FB_COLS   80u
 #define FB_ROWS   60u
-#define FG_RGB565 0xEF7Du
-#define BG_RGB565 0x0861u
+#define FG_IDX    15u
+#define BG_IDX    0u
 
 static int      g_fb_active = 0;
 static uint32_t g_col       = 0u;
@@ -216,16 +216,30 @@ static int enc_tx_byte(uint8_t b)
     return ack;
 }
 
-static int ch7301_wr(uint8_t reg, uint8_t val)
+static int ch7301_wr(uint8_t addr7, uint8_t reg, uint8_t val)
 {
     enc_set(1, 1); delay_us(10u);
     enc_set(1, 0); delay_us(5u);
     enc_set(0, 0); delay_us(5u);
-    int ok = enc_tx_byte(0xECu) && enc_tx_byte(reg) && enc_tx_byte(val);
+    int ok = enc_tx_byte((uint8_t)(addr7 << 1)) && enc_tx_byte(reg) && enc_tx_byte(val);
     enc_set(0, 0); delay_us(5u);
     enc_set(1, 0); delay_us(5u);
     enc_set(1, 1); delay_us(10u);
     return ok;
+}
+
+static void ch7301_init_head(uint8_t addr7)
+{
+    if (ch7301_wr(addr7, 0x1Cu, 0x00u)) {
+        (void)ch7301_wr(addr7, 0x1Du, 0x48u);
+        (void)ch7301_wr(addr7, 0x1Fu, 0x80u);
+        (void)ch7301_wr(addr7, 0x21u, 0x09u);
+        (void)ch7301_wr(addr7, 0x33u, 0x08u);
+        (void)ch7301_wr(addr7, 0x34u, 0x16u);
+        (void)ch7301_wr(addr7, 0x36u, 0x60u);
+        (void)ch7301_wr(addr7, 0x48u, 0x18u);
+        (void)ch7301_wr(addr7, 0x49u, 0xC0u);
+    }
 }
 
 static void fb_blit_wait(void)
@@ -241,8 +255,8 @@ static void fb_clear_all(void)
     REG_BLIT_PITCH    = FB_PITCH;
     REG_BLIT_DST_XY   = 0u;
     REG_BLIT_SIZE     = (FB_H << 16) | FB_W;
-    REG_BLIT_COLOR    = BG_RGB565;
-    REG_BLIT_CTRL     = BLIT_OP_FILL;
+    REG_BLIT_COLOR    = BG_IDX;
+    REG_BLIT_CTRL     = BLIT_OP_FILL | BLIT_FMT_PAL8;
     fb_blit_wait();
     g_col = 0u;
     g_row = 0u;
@@ -257,15 +271,15 @@ static void fb_scroll_up(void)
     REG_BLIT_SRC_XY   = (8u << 16) | 0u;
     REG_BLIT_DST_XY   = 0u;
     REG_BLIT_SIZE     = (((FB_H - 8u) & 0xFFFu) << 16) | FB_W;
-    REG_BLIT_CTRL     = BLIT_OP_COPY;
+    REG_BLIT_CTRL     = BLIT_OP_COPY | BLIT_FMT_PAL8;
     fb_blit_wait();
 
     REG_BLIT_DST_BASE = PANOBOOT_FB_OFFSET;
     REG_BLIT_PITCH    = FB_PITCH;
     REG_BLIT_DST_XY   = (((FB_H - 8u) & 0xFFFu) << 16) | 0u;
     REG_BLIT_SIZE     = (8u << 16) | FB_W;
-    REG_BLIT_COLOR    = BG_RGB565;
-    REG_BLIT_CTRL     = BLIT_OP_FILL;
+    REG_BLIT_COLOR    = BG_IDX;
+    REG_BLIT_CTRL     = BLIT_OP_FILL | BLIT_FMT_PAL8;
     fb_blit_wait();
     g_row = FB_ROWS - 1u;
 }
@@ -275,19 +289,30 @@ static void fb_draw_glyph(uint32_t col, uint32_t row, char c)
     if (c < 0x20 || c > 0x7E)
         c = ' ';
     const uint8_t *g = g_font8x8[(uint8_t)c - 0x20u];
-    volatile uint16_t *fb = (volatile uint16_t *)(uintptr_t)PANOBOOT_FB_CPU_ADDR;
+    volatile uint8_t *fb = (volatile uint8_t *)(uintptr_t)PANOBOOT_FB_CPU_ADDR;
     uint32_t py0 = row * 8u;
     uint32_t px0 = col * 8u;
     for (uint32_t y = 0u; y < 8u; y++) {
         uint8_t bits = g[y];
-        volatile uint16_t *line = fb + (py0 + y) * FB_W + px0;
+        volatile uint8_t *line = fb + (py0 + y) * FB_PITCH + px0;
         for (uint32_t x = 0u; x < 8u; x++)
-            line[x] = (bits & (0x80u >> x)) ? FG_RGB565 : BG_RGB565;
+            line[x] = (bits & (0x80u >> x)) ? FG_IDX : BG_IDX;
     }
 }
 
 void fb_console_init(void)
 {
+    static const uint32_t boot_pal16[16] = {
+        0x00081018u, 0x00AA0000u, 0x0000AA00u, 0x00AA5500u,
+        0x000000AAu, 0x00AA00AAu, 0x0000AAAAu, 0x00AAAAAAu,
+        0x00555555u, 0x00FF5555u, 0x0055FF55u, 0x00FFFF55u,
+        0x005555FFu, 0x00FF55FFu, 0x0055FFFFu, 0x00EAECEFu,
+    };
+    for (uint32_t i = 0u; i < 16u; i++)
+        REG_FB_PAL(i) = boot_pal16[i];
+    for (uint32_t i = 16u; i < 256u; i++)
+        REG_FB_PAL(i) = (i << 16) | (i << 8) | i;
+
     fb_clear_all();
     REG_CUR_CTRL = 0u;
 
@@ -296,16 +321,7 @@ void fb_console_init(void)
     for (uint32_t w = 0u; w < 10000u && (REG_VID_STATUS(0) & VID_STAT_CLK_PROG_BUSY); w++)
         ;
 
-    if (ch7301_wr(0x1Cu, 0x00u)) {
-        (void)ch7301_wr(0x1Du, 0x48u);
-        (void)ch7301_wr(0x1Fu, 0x80u);
-        (void)ch7301_wr(0x21u, 0x09u);
-        (void)ch7301_wr(0x33u, 0x08u);
-        (void)ch7301_wr(0x34u, 0x16u);
-        (void)ch7301_wr(0x36u, 0x60u);
-        (void)ch7301_wr(0x48u, 0x18u);
-        (void)ch7301_wr(0x49u, 0xC0u);
-    }
+    ch7301_init_head(0x76u); // DVI0 (DVI-I)
 
     REG_VID_FB_BASE(0)  = PANOBOOT_FB_OFFSET;
     REG_VID_FB_PITCH(0) = FB_PITCH;
@@ -315,7 +331,23 @@ void fb_console_init(void)
     REG_VID_VTIM1(0)    = (492u << 16) | 490u;
     REG_VID_ORIGIN(0)   = 0u;
     REG_VID_STATUS(0)   = VID_STAT_VBLANK_IRQ | VID_STAT_DMA_OVERRUN | VID_STAT_BLIT_DONE_IRQ;
-    REG_VID_CTRL(0)     = VID_CTRL_EN | VID_CTRL_EXT_PIXCLK;
+    REG_VID_CTRL(0)     = VID_CTRL_EN | VID_CTRL_EXT_PIXCLK | VID_CTRL_FMT_PAL8;
+
+    if (REG_VID_STATUS(0) & VID_STAT_DUAL_HEAD_CAP) {
+        REG_VID_CTRL(1) = 0u;
+        ch7301_init_head(0x75u); // DVI1 (Mini-HDMI) mirrored to Head 0
+        REG_VID_FB_BASE(1)  = PANOBOOT_FB_OFFSET;
+        REG_VID_FB_PITCH(1) = FB_PITCH;
+        REG_VID_HTIM0(1)    = (800u << 16) | 640u;
+        REG_VID_HTIM1(1)    = (752u << 16) | 656u;
+        REG_VID_VTIM0(1)    = (525u << 16) | 480u;
+        REG_VID_VTIM1(1)    = (492u << 16) | 490u;
+        REG_VID_ORIGIN(1)   = 0u;
+        REG_VID_STATUS(1)   = VID_STAT_VBLANK_IRQ | VID_STAT_DMA_OVERRUN;
+        REG_VID_CTRL(1)     = VID_CTRL_EN | VID_CTRL_EXT_PIXCLK |
+                              VID_CTRL_FMT_PAL8 | VID_CTRL_MIRROR_H0;
+    }
+
     g_fb_active = 1;
 }
 

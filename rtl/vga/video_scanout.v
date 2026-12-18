@@ -17,7 +17,8 @@ module video_scanout #(
     input  wire                  cfg_en,
     input  wire                  cfg_blank,
     input  wire                  cfg_test_pat,
-    input  wire                  cfg_fmt_rgb888, // 0 = RGB565, 1 = XRGB8888
+    input  wire                  cfg_fmt_rgb888, // 0 = RGB565, 1 = XRGB8888 (overridden by cfg_fmt_pal8)
+    input  wire                  cfg_fmt_pal8,   // 1 = 8bpp paletted via CLUT
     input  wire [MEM_ADDR_W-1:0] cfg_fb_base,
     input  wire [15:0]           cfg_fb_pitch,   // Row stride in bytes
     input  wire [11:0]           cfg_origin_x,
@@ -46,6 +47,8 @@ module video_scanout #(
     input  wire [31:0]           cur_wr_data,
     output wire [7:0]            cur_pal_idx_pix, // Async lookup to shared distributed palette
     input  wire [31:0]           cur_pal_data_pix,
+    output wire [7:0]            fb_pal_idx_pix,  // Lookup index to 256x24 framebuffer CLUT
+    input  wire [23:0]           fb_pal_data_pix, // 1-cycle synchronous RGB888 from CLUT
 
     // Status Flags (clk domain)
     output wire                  in_vblank,
@@ -184,6 +187,7 @@ module video_scanout #(
     reg        act_blank        = 1'b0;
     reg        act_test_pat     = 1'b0;
     reg        act_fmt_rgb888   = 1'b0;
+    reg        act_fmt_pal8     = 1'b0;
     reg [11:0] act_origin_x     = 12'd0;
     reg [11:0] act_origin_y     = 12'd0;
 
@@ -313,12 +317,13 @@ module video_scanout #(
     wire signed [16:0] cur_dx = $signed({5'd0, h_cnt}) + cur_off_x_q;
     wire signed [16:0] cur_dy = $signed({5'd0, v_cnt}) + cur_off_y_q;
 
-    wire virt_x0_s0     = act_origin_x[0] ^ h_cnt[0];
+    wire [1:0] virt_x_lo_s0 = act_origin_x[1:0] + h_cnt[1:0];
     wire cur_hit_s0     = pix_cur_en && de_s0 && (cur_dx[16:6] == 11'd0) && (cur_dy[16:6] == 11'd0);
     assign cur_rd_addr_s0 = {cur_dy[5:0], cur_dx[5:0]};
 
     assign fifo_rd_en_s0 = de_s0 && !act_test_pat &&
-                           (act_fmt_rgb888 || h_zero_q || !virt_x0_s0);
+                           (act_fmt_rgb888 || h_zero_q ||
+                            (act_fmt_pal8 ? (virt_x_lo_s0 == 2'b00) : !virt_x_lo_s0[0]));
 
     wire [10:0] rd_ptr_next = rd_ptr_q + 11'd1;
 
@@ -330,7 +335,8 @@ module video_scanout #(
     reg        blank_s0b      = 1'b0;
     reg        test_pat_s0b   = 1'b0;
     reg        fmt_s0b        = 1'b0;
-    reg        half_hi_s0b    = 1'b0;
+    reg        fmt8_s0b       = 1'b0;
+    reg [1:0]  lane_s0b       = 2'b00;
     reg        cur_hit_s0b    = 1'b0;
     reg [11:0] h_cnt_s0b      = 12'd0;
     reg [11:0] h_act_s0b      = 12'd640;
@@ -342,24 +348,29 @@ module video_scanout #(
     reg        blank_s1    = 1'b0;
     reg        test_pat_s1 = 1'b0;
     reg        fmt_s1      = 1'b0;
-    reg        half_hi_s1  = 1'b0;
+    reg        fmt8_s1     = 1'b0;
+    reg [1:0]  lane_s1     = 2'b00;
     reg        cur_hit_s1  = 1'b0;
     reg [11:0] h_cnt_s1    = 12'd0;
     reg [11:0] h_act_s1    = 12'd640;
 
-    // Pipeline Stage 1b Registers (decouples cursor BRAM read from palette BRAM)
-    reg        de_s1b      = 1'b0;
-    reg        hsync_s1b   = 1'b0;
-    reg        vsync_s1b   = 1'b0;
-    reg        cur_hit_s1b = 1'b0;
-    reg [23:0] fb_rgb_s1b  = 24'd0;
+    // Pipeline Stage 1b Registers (decouples cursor & fb BRAM reads from palette BRAMs)
+    reg        de_s1b         = 1'b0;
+    reg        hsync_s1b      = 1'b0;
+    reg        vsync_s1b      = 1'b0;
+    reg        cur_hit_s1b    = 1'b0;
+    reg [7:0]  fb_pal_idx_s1b = 8'd0;
+    reg        fb_use_pal_s1b = 1'b0;
+    reg [23:0] fb_rgb_s1b     = 24'd0;
+    assign fb_pal_idx_pix     = fb_pal_idx_s1b;
 
-    // Pipeline Stage 2 Registers (aligned with synchronous 1-cycle cursor palette)
-    reg        de_s2       = 1'b0;
-    reg        hsync_s2    = 1'b0;
-    reg        vsync_s2    = 1'b0;
-    reg        cur_hit_s2  = 1'b0;
-    reg [23:0] fb_rgb_s2   = 24'd0;
+    // Pipeline Stage 2 Registers (aligned with synchronous 1-cycle cursor & fb palette BRAMs)
+    reg        de_s2         = 1'b0;
+    reg        hsync_s2      = 1'b0;
+    reg        vsync_s2      = 1'b0;
+    reg        cur_hit_s2    = 1'b0;
+    reg        fb_use_pal_s2 = 1'b0;
+    reg [23:0] fb_rgb_s2     = 24'd0;
 
     // Pipeline Stage 2p Registers (isolates BRAM DOBDO clock-to-out from 2a ALU)
     reg        de_s2p       = 1'b0;
@@ -413,13 +424,22 @@ module video_scanout #(
     reg [23:0] cur_rgb_s3b   = 24'd0;
     reg [23:0] blend_rgb_s3b = 24'd0;
 
-    // RGB565 unpack & Test pattern generator (Stage 1 -> Stage 2)
-    wire [15:0] p16_s1  = half_hi_s1 ? fifo_rd_data[31:16] : fifo_rd_data[15:0];
+    // RGB565 & 8bpp palette lane select & Test pattern generator (Stage 1 -> Stage 2)
+    wire [15:0] p16_s1  = lane_s1[0] ? fifo_rd_data[31:16] : fifo_rd_data[15:0];
     wire [23:0] rgb565_unpacked_s1 = {
         p16_s1[15:11], p16_s1[15:13],
         p16_s1[10:5],  p16_s1[10:9],
         p16_s1[4:0],   p16_s1[4:2]
     };
+    reg  [7:0]  p8_s1;
+    always @(*) begin
+        case (lane_s1)
+            2'd0:    p8_s1 = fifo_rd_data[7:0];
+            2'd1:    p8_s1 = fifo_rd_data[15:8];
+            2'd2:    p8_s1 = fifo_rd_data[23:16];
+            default: p8_s1 = fifo_rd_data[31:24];
+        endcase
+    end
 
     // 8 crisp SMPTE-style bars (64 px wide on VGA) with zero division
     wire [2:0] tp_bar_idx = h_cnt_s1[8:6];
@@ -515,24 +535,27 @@ module video_scanout #(
             act_blank        <= 1'b0;
             act_test_pat     <= 1'b0;
             act_fmt_rgb888   <= 1'b0;
+            act_fmt_pal8     <= 1'b0;
             act_origin_x     <= 12'd0;
             act_origin_y     <= 12'd0;
 
             fifo_rd_en_s0b <= 1'b0; v_sync_rst_s0b <= 1'b1; cur_rd_addr_s0b <= 12'd0;
             de_s0b      <= 1'b0; hsync_s0b <= 1'b0; vsync_s0b <= 1'b0;
             blank_s0b   <= 1'b0; test_pat_s0b <= 1'b0; fmt_s0b <= 1'b0;
-            half_hi_s0b <= 1'b0; cur_hit_s0b <= 1'b0;
+            fmt8_s0b    <= 1'b0; lane_s0b <= 2'b00; cur_hit_s0b <= 1'b0;
             h_cnt_s0b   <= 12'd0; h_act_s0b <= 12'd640;
 
             de_s1       <= 1'b0; hsync_s1 <= 1'b0; vsync_s1 <= 1'b0;
             blank_s1    <= 1'b0; test_pat_s1 <= 1'b0; fmt_s1 <= 1'b0;
-            half_hi_s1  <= 1'b0; cur_hit_s1 <= 1'b0;
+            fmt8_s1     <= 1'b0; lane_s1 <= 2'b00; cur_hit_s1 <= 1'b0;
             h_cnt_s1    <= 12'd0; h_act_s1 <= 12'd640;
 
             de_s1b      <= 1'b0; hsync_s1b <= 1'b0; vsync_s1b <= 1'b0;
-            cur_hit_s1b <= 1'b0; cur_idx_s1b <= 8'd0; fb_rgb_s1b <= 24'd0;
+            cur_hit_s1b <= 1'b0; cur_idx_s1b <= 8'd0;
+            fb_pal_idx_s1b <= 8'd0; fb_use_pal_s1b <= 1'b0; fb_rgb_s1b <= 24'd0;
 
             de_s2       <= 1'b0; hsync_s2 <= 1'b0; vsync_s2 <= 1'b0;
+            cur_hit_s2  <= 1'b0; fb_use_pal_s2 <= 1'b0; fb_rgb_s2 <= 24'd0;
             cur_hit_s2  <= 1'b0; fb_rgb_s2 <= 24'd0;
 
             de_s2p      <= 1'b0; hsync_s2p <= 1'b0; vsync_s2p <= 1'b0;
@@ -599,6 +622,7 @@ module video_scanout #(
                 act_blank        <= cfg_blank;
                 act_test_pat     <= cfg_test_pat;
                 act_fmt_rgb888   <= cfg_fmt_rgb888;
+                act_fmt_pal8     <= cfg_fmt_pal8;
                 act_origin_x     <= cfg_origin_x;
                 act_origin_y     <= cfg_origin_y;
             end else begin
@@ -641,6 +665,7 @@ module video_scanout #(
                     act_blank        <= cfg_blank;
                     act_test_pat     <= cfg_test_pat;
                     act_fmt_rgb888   <= cfg_fmt_rgb888;
+                    act_fmt_pal8     <= cfg_fmt_pal8;
                     act_origin_x     <= cfg_origin_x;
                     act_origin_y     <= cfg_origin_y;
                 end
@@ -675,7 +700,8 @@ module video_scanout #(
             blank_s0b       <= act_blank;
             test_pat_s0b    <= act_test_pat;
             fmt_s0b         <= act_fmt_rgb888;
-            half_hi_s0b     <= virt_x0_s0;
+            fmt8_s0b        <= act_fmt_pal8;
+            lane_s0b        <= virt_x_lo_s0;
             cur_hit_s0b     <= cur_hit_s0;
             h_cnt_s0b       <= h_cnt;
             h_act_s0b       <= act_h_active;
@@ -687,17 +713,20 @@ module video_scanout #(
             blank_s1    <= blank_s0b;
             test_pat_s1 <= test_pat_s0b;
             fmt_s1      <= fmt_s0b;
-            half_hi_s1  <= half_hi_s0b;
+            fmt8_s1     <= fmt8_s0b;
+            lane_s1     <= lane_s0b;
             cur_hit_s1  <= cur_hit_s0b;
             h_cnt_s1    <= h_cnt_s0b;
             h_act_s1    <= h_act_s0b;
 
             // Stage 1 -> Stage 1b
-            de_s1b      <= de_s1;
-            hsync_s1b   <= hsync_s1;
-            vsync_s1b   <= vsync_s1;
-            cur_hit_s1b <= cur_hit_s1;
-            cur_idx_s1b <= cur_idx_s1;
+            de_s1b         <= de_s1;
+            hsync_s1b      <= hsync_s1;
+            vsync_s1b      <= vsync_s1;
+            cur_hit_s1b    <= cur_hit_s1;
+            cur_idx_s1b    <= cur_idx_s1;
+            fb_pal_idx_s1b <= p8_s1;
+            fb_use_pal_s1b <= de_s1 && !blank_s1 && !test_pat_s1 && fmt8_s1;
 
             if (!de_s1 || blank_s1)
                 fb_rgb_s1b <= 24'd0;
@@ -708,19 +737,20 @@ module video_scanout #(
             else
                 fb_rgb_s1b <= rgb565_unpacked_s1;
 
-            // Stage 1b -> Stage 2 (parallel with 1-cycle synchronous cursor palette read)
-            de_s2       <= de_s1b;
-            hsync_s2    <= hsync_s1b;
-            vsync_s2    <= vsync_s1b;
-            cur_hit_s2  <= cur_hit_s1b;
-            fb_rgb_s2   <= fb_rgb_s1b;
+            // Stage 1b -> Stage 2 (parallel with 1-cycle synchronous cursor & fb palette reads)
+            de_s2         <= de_s1b;
+            hsync_s2      <= hsync_s1b;
+            vsync_s2      <= vsync_s1b;
+            cur_hit_s2    <= cur_hit_s1b;
+            fb_use_pal_s2 <= fb_use_pal_s1b;
+            fb_rgb_s2     <= fb_rgb_s1b;
 
-            // Stage 2 -> Stage 2p (isolates BRAM output register before mux + inv_a4)
+            // Stage 2 -> Stage 2p (isolates BRAM output registers before mux + inv_a4)
             de_s2p          <= de_s2;
             hsync_s2p       <= hsync_s2;
             vsync_s2p       <= vsync_s2;
             cur_hit_s2p     <= cur_hit_s2;
-            fb_rgb_s2p      <= fb_rgb_s2;
+            fb_rgb_s2p      <= fb_use_pal_s2 ? fb_pal_data_pix : fb_rgb_s2;
             cur_pal_raw_s2p <= cur_pal_data_pix;
 
             // Stage 2p -> Stage 2a (direct LUT4 two's-complement inv_a4, zero CARRY4)
@@ -813,6 +843,7 @@ module video_scanout #(
 
     reg [2:0]            dma_state = DMA_RST;
     reg                  sh_fmt    = 1'b0;
+    reg                  sh_fmt8   = 1'b0;
     reg                  sh_en     = 1'b0;
     reg                  sh_test   = 1'b0;
     reg [MEM_ADDR_W-1:0] sh_base   = {MEM_ADDR_W{1'b0}};
@@ -831,7 +862,8 @@ module video_scanout #(
     reg                  req_acked      = 1'b1;
 
     wire [27:0]           org_y_mul_28   = {16'd0, sh_orgy} * {12'd0, sh_pitch};
-    wire [13:0]           org_x_bytes_14 = sh_fmt ? {sh_orgx, 2'b00} : {1'b0, sh_orgx, 1'b0};
+    wire [13:0]           org_x_bytes_14 = sh_fmt8 ? {2'b00, sh_orgx} :
+                                           (sh_fmt ? {sh_orgx, 2'b00} : {1'b0, sh_orgx, 1'b0});
     wire [MEM_ADDR_W-1:0] ext_org_x_off  = {{(MEM_ADDR_W-14){1'b0}}, org_x_bytes_14};
     wire [MEM_ADDR_W-1:0] ext_sh_pitch   = {{(MEM_ADDR_W-16){1'b0}}, sh_pitch};
 
@@ -864,6 +896,7 @@ module video_scanout #(
             vid_mem_addr   <= {(MEM_ADDR_W-2){1'b0}};
 
             sh_fmt         <= 1'b0;
+            sh_fmt8        <= 1'b0;
             sh_en          <= 1'b0;
             sh_test        <= 1'b0;
             sh_base        <= {MEM_ADDR_W{1'b0}};
@@ -913,6 +946,7 @@ module video_scanout #(
                     wr_pair_gray_q <= 10'd0;
                     vid_mem_stream <= 2'd0;
                     sh_fmt         <= cfg_fmt_rgb888;
+                    sh_fmt8        <= cfg_fmt_pal8;
                     sh_en          <= cfg_en;
                     sh_test        <= cfg_test_pat || cfg_blank;
                     sh_base        <= cfg_fb_base;
@@ -934,8 +968,9 @@ module video_scanout #(
 
                     DMA_CALC: begin
                         line_byte_addr <= sh_base + org_y_mul_28[MEM_ADDR_W-1:0] + ext_org_x_off;
-                        line_words_tot <= sh_fmt ? sh_hact
-                                                 : ((sh_hact + {11'd0, sh_orgx[0]} + 12'd1) >> 1);
+                        line_words_tot <= sh_fmt8
+                            ? ((sh_hact + {10'd0, sh_orgx[1:0]} + 12'd3) >> 2)
+                            : (sh_fmt ? sh_hact : ((sh_hact + {11'd0, sh_orgx[0]} + 12'd1) >> 1));
                         dma_y          <= 12'd0;
                         dma_state      <= DMA_LINE_INIT;
                     end

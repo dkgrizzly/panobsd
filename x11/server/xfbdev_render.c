@@ -31,6 +31,7 @@
 #define PICT_FORMAT_RGB565   3u
 #define PICT_FORMAT_XRGB8888 4u
 #define PICT_FORMAT_ARGB8888 5u
+#define PICT_FORMAT_INDEX8   6u
 
 #define PictOpClear 0
 #define PictOpSrc   1
@@ -178,14 +179,15 @@ static uint32_t pic_sample_argb(const SPicture *p, int x, int y)
 
 	px = xfbdev_drawable_get_argb(p->drawable, x, y);
 	if (p->format == PICT_FORMAT_A8) {
-		uint8_t a = (uint8_t)(px & 0xffu);
+		uint8_t a = (uint8_t)((px >> 24) & 0xffu);
 		return ((uint32_t)a << 24);
 	}
 	if (p->format == PICT_FORMAT_A1) {
 		uint8_t a = (px & 1u) ? 0xffu : 0u;
 		return ((uint32_t)a << 24);
 	}
-	if (p->format == PICT_FORMAT_RGB565 || p->format == PICT_FORMAT_XRGB8888)
+	if (p->format == PICT_FORMAT_INDEX8 || p->format == PICT_FORMAT_RGB565 ||
+	    p->format == PICT_FORMAT_XRGB8888)
 		return px | 0xFF000000u;
 	return px;
 }
@@ -271,33 +273,36 @@ static void parse_pic_attrs(SPicture *p, uint32_t vmask, const uint32_t *vals, i
 
 static void handle_query_pict_formats(int ci)
 {
-	/* 5 xPictFormInfo (28B each) + 1 xPictScreen (8B) + 4 depths (8B + visuals*8B) + 1 subpixel (4B) */
-	struct {
+	/* 6 xPictFormInfo (28B each) + 1 xPictScreen (8B) + 4 depths (8B + visuals*8B) + 1 subpixel (4B) */
+	static const struct {
 		uint32_t id;
 		uint8_t  type;
 		uint8_t  depth;
 		uint16_t rs, rm, gs, gm, bs, bm, as, am;
-	} fmts[5] = {
-		{ PICT_FORMAT_A1,       1,  1,  0,    0,  0,    0, 0,    0,  0, 0x01 },
-		{ PICT_FORMAT_A8,       1,  8,  0,    0,  0,    0, 0,    0,  0, 0xff },
-		{ PICT_FORMAT_RGB565,   1, 16, 11, 0x1f,  5, 0x3f, 0, 0x1f,  0,    0 },
-		{ PICT_FORMAT_XRGB8888, 1, 24, 16, 0xff,  8, 0xff, 0, 0xff,  0,    0 },
-		{ PICT_FORMAT_ARGB8888, 1, 32, 16, 0xff,  8, 0xff, 0, 0xff, 24, 0xff },
+		uint32_t cmap;
+	} fmts[6] = {
+		{ PICT_FORMAT_A1,       1,  1,  0,    0,  0,    0, 0,    0,  0, 0x01, 0u },
+		{ PICT_FORMAT_A8,       1,  8,  0,    0,  0,    0, 0,    0,  0, 0xff, 0u },
+		{ PICT_FORMAT_RGB565,   1, 16, 11, 0x1f,  5, 0x3f, 0, 0x1f,  0,    0, 0u },
+		{ PICT_FORMAT_XRGB8888, 1, 24, 16, 0xff,  8, 0xff, 0, 0xff,  0,    0, 0u },
+		{ PICT_FORMAT_ARGB8888, 1, 32, 16, 0xff,  8, 0xff, 0, 0xff, 24, 0xff, 0u },
+		{ PICT_FORMAT_INDEX8,   0,  8,  0,    0,  0,    0, 0,    0,  0,    0, 0x20u },
 	};
 	uint8_t rep[32];
 	uint8_t *extra, *p;
 	size_t extra_bytes;
-	uint8_t scr_depth = (g_scr_bpp == 32) ? 24 : 16;
-	uint32_t scr_fmt = (g_scr_bpp == 32) ? PICT_FORMAT_XRGB8888 : PICT_FORMAT_RGB565;
+	uint8_t scr_depth = (g_scr_bpp == 32) ? 24 : g_scr_bpp;
+	uint32_t scr_fmt = (g_scr_bpp == 32) ? PICT_FORMAT_XRGB8888 :
+	    ((g_scr_bpp == 8) ? PICT_FORMAT_INDEX8 : PICT_FORMAT_RGB565);
 	int i;
 
-	/* Total extra: 5*28 (140) + 8 (screen) + 4*8 (depths) + 1*8 (1 visual on screen depth) + 4 (subpixel) = 192 */
-	extra_bytes = 5u * 28u + 8u + 4u * 8u + 8u + 4u;
+	/* Total extra: 6*28 (168) + 8 (screen) + 4*8 (depths) + 1*8 (1 visual on screen depth) + 4 (subpixel) = 212 */
+	extra_bytes = 6u * 28u + 8u + 4u * 8u + 8u + 4u;
 	memset(rep, 0, sizeof(rep));
 	rep[0] = 1;
 	r_wr16(rep + 2, g_clients[ci].seq);
 	r_wr32(rep + 4, (uint32_t)(extra_bytes / 4u));
-	r_wr32(rep + 8, 5);  /* numFormats */
+	r_wr32(rep + 8, 6);  /* numFormats */
 	r_wr32(rep + 12, 1); /* numScreens */
 	r_wr32(rep + 16, 4); /* numDepths */
 	r_wr32(rep + 20, 1); /* numVisuals */
@@ -308,7 +313,7 @@ static void handle_query_pict_formats(int ci)
 	if (!extra)
 		return;
 	p = extra;
-	for (i = 0; i < 5; i++) {
+	for (i = 0; i < 6; i++) {
 		r_wr32(p + 0, fmts[i].id);
 		p[4] = fmts[i].type;
 		p[5] = fmts[i].depth;
@@ -320,6 +325,7 @@ static void handle_query_pict_formats(int ci)
 		r_wr16(p + 18, fmts[i].bm);
 		r_wr16(p + 20, fmts[i].as);
 		r_wr16(p + 22, fmts[i].am);
+		r_wr32(p + 24, fmts[i].cmap);
 		p += 28;
 	}
 	/* xPictScreen */

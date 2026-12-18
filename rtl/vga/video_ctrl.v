@@ -187,7 +187,7 @@ module video_ctrl #(
     // Registers: Head 0, Head 1, Blitter, Cursor & Distributed 256x32 Palette
     // =========================================================================
     // Head 0 Config (defaults: 640x480@60)
-    reg [8:0]            h0_ctrl      = 9'd0;
+    reg [9:0]            h0_ctrl      = 10'd0;
     reg [MEM_ADDR_W-1:0] h0_fb_base   = {MEM_ADDR_W{1'b0}};
     reg [15:0]           h0_fb_pitch  = 16'd1280;
     reg [11:0]           h0_h_act     = 12'd640, h0_h_ss = 12'd656, h0_h_se = 12'd752, h0_h_tot = 12'd800;
@@ -196,8 +196,8 @@ module video_ctrl #(
     reg                  h0_irq_vbl   = 1'b0,    h0_overrun = 1'b0;
     reg                  irq_blit     = 1'b0;
 
-    // Head 1 Config (used when DUAL_HEAD != 0)
-    reg [7:0]            h1_ctrl      = 8'd0;
+    // Head 1 Config (used when DUAL_HEAD != 0; bit 8 = MIRROR_H0 suppresses Head 1 DMA)
+    reg [9:0]            h1_ctrl      = 10'd0;
     reg [MEM_ADDR_W-1:0] h1_fb_base   = {MEM_ADDR_W{1'b0}};
     reg [15:0]           h1_fb_pitch  = 16'd1280;
     reg [11:0]           h1_h_act     = 12'd640, h1_h_ss = 12'd656, h1_h_se = 12'd752, h1_h_tot = 12'd800;
@@ -209,6 +209,7 @@ module video_ctrl #(
     reg                  blit_go_pulse = 1'b0;
     reg [1:0]            blit_op       = 2'd0;
     reg                  blit_fmt      = 1'b0;
+    reg                  blit_fmt8     = 1'b0;
     reg [MEM_ADDR_W-1:0] blit_dst_base = {MEM_ADDR_W{1'b0}};
     reg [MEM_ADDR_W-1:0] blit_src_base = {MEM_ADDR_W{1'b0}};
     reg [15:0]           blit_pitch    = 16'd1280;
@@ -235,6 +236,9 @@ module video_ctrl #(
     wire [7:0]  h0_pal_idx_pix, h1_pal_idx_pix;
     wire [31:0] h0_pal_data_pix;
     wire [31:0] h1_pal_data_pix;
+    wire [7:0]  h0_fb_pal_idx_pix, h1_fb_pal_idx_pix;
+    wire [23:0] h0_fb_pal_data_pix;
+    wire [23:0] h1_fb_pal_data_pix;
 
     generate
         if (DUAL_HEAD != 0) begin : gen_pal0_blk
@@ -280,6 +284,47 @@ module video_ctrl #(
         end
     endgenerate
 
+    // Synchronous 256x24 Framebuffer Palette CLUT (0x800..0xBFF -> 0x00RRGGBB)
+    generate
+        if (DUAL_HEAD != 0) begin : gen_fbpal0_blk
+            (* ram_style = "block" *) reg [23:0] fb_pal0 [0:255];
+`ifdef SIMULATION
+            integer fp0_idx;
+            initial begin
+                for (fp0_idx = 0; fp0_idx < 256; fp0_idx = fp0_idx + 1)
+                    fb_pal0[fp0_idx] = {3{fp0_idx[7:0]}};
+            end
+`endif
+            reg [23:0] h0_fb_pal_data_q = 24'd0;
+            always @(posedge clk) begin
+                if (dph_act && dph_wr && !dph_addr[12] && (dph_addr[11:10] == 2'b10))
+                    fb_pal0[dph_addr[9:2]] <= hwdata[23:0];
+            end
+            always @(posedge pix0_clk) begin
+                h0_fb_pal_data_q <= fb_pal0[h0_fb_pal_idx_pix];
+            end
+            assign h0_fb_pal_data_pix = h0_fb_pal_data_q;
+        end else begin : gen_fbpal0_dist
+            (* ram_style = "distributed" *) reg [23:0] fb_pal0 [0:255];
+`ifdef SIMULATION
+            integer fp0_idx;
+            initial begin
+                for (fp0_idx = 0; fp0_idx < 256; fp0_idx = fp0_idx + 1)
+                    fb_pal0[fp0_idx] = {3{fp0_idx[7:0]}};
+            end
+`endif
+            reg [23:0] h0_fb_pal_data_q = 24'd0;
+            always @(posedge clk) begin
+                if (dph_act && dph_wr && !dph_addr[12] && (dph_addr[11:10] == 2'b10))
+                    fb_pal0[dph_addr[9:2]] <= hwdata[23:0];
+            end
+            always @(posedge pix0_clk) begin
+                h0_fb_pal_data_q <= fb_pal0[h0_fb_pal_idx_pix];
+            end
+            assign h0_fb_pal_data_pix = h0_fb_pal_data_q;
+        end
+    endgenerate
+
     wire        h0_in_vbl, h0_vbl_pulse, h0_ov_pulse, h0_dma_urgent;
     wire [7:0]  h0_frame_cnt;
     wire        h1_in_vbl, h1_vbl_pulse, h1_ov_pulse, h1_dma_urgent;
@@ -302,6 +347,7 @@ module video_ctrl #(
         .cfg_blank        (h0_ctrl[1]),
         .cfg_test_pat     (h0_ctrl[2]),
         .cfg_fmt_rgb888   (h0_ctrl[5]),
+        .cfg_fmt_pal8     (h0_ctrl[9]),
         .cfg_fb_base      (h0_fb_base),
         .cfg_fb_pitch     (h0_fb_pitch),
         .cfg_origin_x     (h0_org_x),
@@ -326,6 +372,8 @@ module video_ctrl #(
         .cur_wr_data      (cur_wr_data_q),
         .cur_pal_idx_pix  (h0_pal_idx_pix),
         .cur_pal_data_pix (h0_pal_data_pix),
+        .fb_pal_idx_pix   (h0_fb_pal_idx_pix),
+        .fb_pal_data_pix  (h0_fb_pal_data_pix),
         .in_vblank        (h0_in_vbl),
         .vblank_pulse     (h0_vbl_pulse),
         .overrun_pulse    (h0_ov_pulse),
@@ -373,6 +421,24 @@ module video_ctrl #(
             end
             assign h1_pal_data_pix = h1_pal_data_q;
 
+            (* ram_style = "block" *) reg [23:0] fb_pal1 [0:255];
+`ifdef SIMULATION
+            integer fp1_idx;
+            initial begin
+                for (fp1_idx = 0; fp1_idx < 256; fp1_idx = fp1_idx + 1)
+                    fb_pal1[fp1_idx] = {3{fp1_idx[7:0]}};
+            end
+`endif
+            reg [23:0] h1_fb_pal_data_q = 24'd0;
+            always @(posedge clk) begin
+                if (dph_act && dph_wr && !dph_addr[12] && (dph_addr[11:10] == 2'b10))
+                    fb_pal1[dph_addr[9:2]] <= hwdata[23:0];
+            end
+            always @(posedge pix1_clk) begin
+                h1_fb_pal_data_q <= fb_pal1[h1_fb_pal_idx_pix];
+            end
+            assign h1_fb_pal_data_pix = h1_fb_pal_data_q;
+
             video_scanout #(
                 .MEM_ADDR_W (MEM_ADDR_W),
                 .WIDE_DMA   (WIDE_DMA)
@@ -380,10 +446,11 @@ module video_ctrl #(
                 .clk              (clk),
                 .rst_n            (rst_n),
                 .pix_clk          (pix1_clk),
-                .cfg_en           (h1_ctrl[0]),
+                .cfg_en           (h1_ctrl[0] && !h1_ctrl[8]),
                 .cfg_blank        (h1_ctrl[1]),
                 .cfg_test_pat     (h1_ctrl[2]),
                 .cfg_fmt_rgb888   (h1_ctrl[5]),
+                .cfg_fmt_pal8     (h1_ctrl[9]),
                 .cfg_fb_base      (h1_fb_base),
                 .cfg_fb_pitch     (h1_fb_pitch),
                 .cfg_origin_x     (h1_org_x),
@@ -408,6 +475,8 @@ module video_ctrl #(
                 .cur_wr_data      (cur_wr_data_q),
                 .cur_pal_idx_pix  (h1_pal_idx_pix),
                 .cur_pal_data_pix (h1_pal_data_pix),
+                .fb_pal_idx_pix   (h1_fb_pal_idx_pix),
+                .fb_pal_data_pix  (h1_fb_pal_data_pix),
                 .in_vblank        (h1_in_vbl),
                 .vblank_pulse     (h1_vbl_pulse),
                 .overrun_pulse    (h1_ov_pulse),
@@ -433,8 +502,10 @@ module video_ctrl #(
                 .vid_b            (vid1_b)
             );
         end else begin : gen_no_head1
-            assign h1_pal_idx_pix  = 8'd0;
-            assign h1_pal_data_pix = 32'd0;
+            assign h1_pal_idx_pix     = 8'd0;
+            assign h1_pal_data_pix    = 32'd0;
+            assign h1_fb_pal_idx_pix  = 8'd0;
+            assign h1_fb_pal_data_pix = 24'd0;
             assign h1_in_vbl       = 1'b1;
             assign h1_vbl_pulse   = 1'b0;
             assign h1_ov_pulse    = 1'b0;
@@ -465,6 +536,7 @@ module video_ctrl #(
         .cmd_go          (blit_go_pulse),
         .cmd_op          (blit_op),
         .fmt_rgb888      (blit_fmt),
+        .fmt_pal8        (blit_fmt8),
         .dst_base        (blit_dst_base),
         .src_base        (blit_src_base),
         .pitch           (blit_pitch),
@@ -525,7 +597,7 @@ module video_ctrl #(
         if (!dph_addr[12] && (dph_addr[11:10] == 2'b00)) begin
                 case (dph_addr[9:2])
                     // Head 0: 0x000..0x028
-                    8'h00: hrdata = {23'd0, h0_ctrl};
+                    8'h00: hrdata = {22'd0, h0_ctrl};
                     8'h01: hrdata = {15'd0, dual_cap_bit, h0_frame_cnt, 1'b0,
                                      vid0_clk_prog_busy, v0_lock_s[1],
                                      irq_blit, blit_busy, h0_in_vbl, h0_overrun, h0_irq_vbl};
@@ -541,7 +613,7 @@ module video_ctrl #(
                     8'h0A: hrdata = {16'd0, vid0_clk_prog_m, vid0_clk_prog_d};
 
                     // Head 1: 0x100..0x128
-                    8'h40: hrdata = (DUAL_HEAD != 0) ? {24'd0, h1_ctrl} : 32'd0;
+                    8'h40: hrdata = (DUAL_HEAD != 0) ? {22'd0, h1_ctrl} : 32'd0;
                     8'h41: hrdata = (DUAL_HEAD != 0) ? {15'd0, 1'b1, h1_frame_cnt, 1'b0,
                                      vid1_clk_prog_busy, v1_lock_s[1],
                                      1'b0, 1'b0, h1_in_vbl, h1_overrun, h1_irq_vbl} : 32'd0;
@@ -555,7 +627,7 @@ module video_ctrl #(
                     8'h4A: hrdata = (DUAL_HEAD != 0) ? {16'd0, vid1_clk_prog_m, vid1_clk_prog_d} : 32'd0;
 
                     // 2D Blitter: 0x200..0x21C
-                    8'h80: hrdata = {29'd0, blit_fmt, blit_op} | {31'd0, blit_busy};
+                    8'h80: hrdata = {28'd0, blit_fmt8, blit_fmt, blit_op} | {31'd0, blit_busy};
                     8'h81: hrdata = bl_dst_ext;
                     8'h82: hrdata = bl_src_ext;
                     8'h83: hrdata = {16'd0, blit_pitch};
@@ -583,7 +655,7 @@ module video_ctrl #(
             enc_scl_oe_n      <= 1'b1;
             enc_sda_oe_n      <= 1'b1;
 
-            h0_ctrl           <= 9'd0;
+            h0_ctrl           <= 10'd0;
             h0_fb_base        <= {MEM_ADDR_W{1'b0}};
             h0_fb_pitch       <= 16'd1280;
             h0_h_act          <= 12'd640; h0_h_ss <= 12'd656; h0_h_se <= 12'd752; h0_h_tot <= 12'd800;
@@ -592,7 +664,7 @@ module video_ctrl #(
             h0_irq_vbl        <= 1'b0;    h0_overrun <= 1'b0;
             irq_blit          <= 1'b0;
 
-            h1_ctrl           <= 8'd0;
+            h1_ctrl           <= 10'd0;
             h1_fb_base        <= {MEM_ADDR_W{1'b0}};
             h1_fb_pitch       <= 16'd1280;
             h1_h_act          <= 12'd640; h1_h_ss <= 12'd656; h1_h_se <= 12'd752; h1_h_tot <= 12'd800;
@@ -610,6 +682,7 @@ module video_ctrl #(
             blit_go_pulse     <= 1'b0;
             blit_op           <= 2'd0;
             blit_fmt          <= 1'b0;
+            blit_fmt8         <= 1'b0;
             blit_dst_base     <= {MEM_ADDR_W{1'b0}};
             blit_src_base     <= {MEM_ADDR_W{1'b0}};
             blit_pitch        <= 16'd1280;
@@ -652,10 +725,10 @@ module video_ctrl #(
                     cur_wr_en_q   <= 1'b1;
                     cur_wr_addr_q <= dph_addr[11:2];
                     cur_wr_data_q <= hwdata;
-                end else if (dph_addr[11:10] != 2'b01) begin
+                end else if (dph_addr[11:10] == 2'b00) begin
                     case (dph_addr[9:2])
                         // Head 0 Registers
-                        8'h00: h0_ctrl     <= hwdata[8:0];
+                        8'h00: h0_ctrl     <= hwdata[9:0];
                         8'h01: begin
                             if (hwdata[0]) h0_irq_vbl <= 1'b0;
                             if (hwdata[1]) h0_overrun <= 1'b0;
@@ -681,7 +754,7 @@ module video_ctrl #(
                         end
 
                         // Head 1 Registers
-                        8'h40: if (DUAL_HEAD != 0) h1_ctrl <= hwdata[7:0];
+                        8'h40: if (DUAL_HEAD != 0) h1_ctrl <= hwdata[9:0];
                         8'h41: if (DUAL_HEAD != 0) begin
                             if (hwdata[0]) h1_irq_vbl <= 1'b0;
                             if (hwdata[1]) h1_overrun <= 1'b0;
@@ -704,6 +777,7 @@ module video_ctrl #(
                             if (!blit_busy && hwdata[1:0] != 2'd0) begin
                                 blit_op       <= hwdata[1:0];
                                 blit_fmt      <= hwdata[2];
+                                blit_fmt8     <= hwdata[3];
                                 blit_go_pulse <= 1'b1;
                             end
                         end

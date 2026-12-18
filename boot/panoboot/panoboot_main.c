@@ -283,8 +283,8 @@ static int execute_boot(const char *src_override, uint32_t tftp_srv_override, ui
     bi->fb_phys          = PANOBOOT_FB_PHYS;
     bi->fb_width         = 640u;
     bi->fb_height        = 480u;
-    bi->fb_pitch         = 1280u;
-    bi->fb_bpp           = 16u;
+    bi->fb_pitch         = 640u;
+    bi->fb_bpp           = 8u;
     bi->net_valid        = net_boot_is_ready() ? 1u : 0u;
     for (int i = 0; i < 6; i++)
         bi->mac[i] = g_mac[i];

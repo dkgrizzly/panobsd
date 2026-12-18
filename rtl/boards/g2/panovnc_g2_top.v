@@ -266,20 +266,10 @@ module panovnc_g2_top (
         .pix_clk_90 (pix0_clk_90)
     );
 
-    g2_video_clkgen u_g2_vid1_clk (
-        .clk_50     (clk_50),
-        .rst_n      (soc_rst_n),
-        .clk_25     (clk_25),
-        .clk_25_90  (clk_25_90),
-        .sel_dyn    (vid1_clk_sel_ext),
-        .prog_req   (vid1_clk_prog_req),
-        .prog_m     (vid1_clk_prog_m),
-        .prog_d     (vid1_clk_prog_d),
-        .prog_busy  (vid1_clk_prog_busy),
-        .locked     (vid1_clk_locked),
-        .pix_clk    (pix1_clk),
-        .pix_clk_90 (pix1_clk_90)
-    );
+    assign pix1_clk     = pix0_clk;
+    assign pix1_clk_90  = pix0_clk_90;
+    assign vid1_clk_prog_busy = 1'b0;
+    assign vid1_clk_locked    = vid0_clk_locked;
 
     dvi_ch7301_tx #(
         .HAS_CLK_N (1)
@@ -302,19 +292,19 @@ module panovnc_g2_top (
         .dvi_reset_n (dvi0_reset_n)
     );
 
-    // Independent Head 1 -> DVI1 (Micro-HDMI)
+    // Hardware-mirrored Head 0 -> DVI1 (Micro-HDMI) with zero extra DDR2 DMA bandwidth
     dvi_ch7301_tx #(
         .HAS_CLK_N (0)
     ) u_ch7301_1 (
-        .pix_clk     (pix1_clk),
-        .pix_clk_90  (pix1_clk_90),
+        .pix_clk     (pix0_clk),
+        .pix_clk_90  (pix0_clk_90),
         .rst_n       (soc_rst_n),
-        .hsync_in    (vid1_hsync),
-        .vsync_in    (vid1_vsync),
-        .de_in       (vid1_de),
-        .r_in        (vid1_r),
-        .g_in        (vid1_g),
-        .b_in        (vid1_b),
+        .hsync_in    (vga_hsync),
+        .vsync_in    (vga_vsync),
+        .de_in       (vga_blank_n),
+        .r_in        (vga_r),
+        .g_in        (vga_g),
+        .b_in        (vga_b),
         .dvi_hsync   (dvi1_hsync),
         .dvi_vsync   (dvi1_vsync),
         .dvi_de      (dvi1_de),

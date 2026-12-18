@@ -71,27 +71,72 @@ main(void)
         return 1;
     }
 
-    fill.x = 0; fill.y = 0; fill.w = 16; fill.h = 16; fill.color = 0x1234;
+    fill.x = 0; fill.y = 0; fill.w = 16; fill.h = 16;
+    fill.color = (info.bpp == 8) ? 0xA5u : 0x1234u;
     if (ioctl(fbfd, FBIO_BLIT_FILL, &fill) < 0) {
         perror("FBIO_BLIT_FILL");
         return 1;
     }
-    if (fbp[0] != 0x1234u) {
-        fprintf(stderr, "blit fill/mmap mismatch: got 0x%x\n", fbp[0]);
-        return 1;
+    if (info.bpp == 8) {
+        volatile unsigned char *fb8 = (volatile unsigned char *)fbp;
+        if (fb8[0] != 0xA5u || fb8[15] != 0xA5u) {
+            fprintf(stderr, "blit8 fill/mmap mismatch: got 0x%x 0x%x\n", fb8[0], fb8[15]);
+            return 1;
+        }
+        fb8[info.pitch + 1] = 0x5Au;
+        copy.src_x = 1; copy.src_y = 1;
+        copy.dst_x = 17; copy.dst_y = 1;
+        copy.w = 1; copy.h = 1;
+        if (ioctl(fbfd, FBIO_BLIT_COPY, &copy) < 0) {
+            perror("FBIO_BLIT_COPY");
+            return 1;
+        }
+        if (fb8[info.pitch + 17] != 0x5Au) {
+            fprintf(stderr, "blit8 copy mismatch: got 0x%x\n", fb8[info.pitch + 17]);
+            return 1;
+        }
+    } else {
+        if (fbp[0] != 0x1234u) {
+            fprintf(stderr, "blit fill/mmap mismatch: got 0x%x\n", fbp[0]);
+            return 1;
+        }
+
+        fbp[info.pitch / 2] = 0x5678u;
+        copy.src_x = 0; copy.src_y = 1;
+        copy.dst_x = 16; copy.dst_y = 1;
+        copy.w = 1; copy.h = 1;
+        if (ioctl(fbfd, FBIO_BLIT_COPY, &copy) < 0) {
+            perror("FBIO_BLIT_COPY");
+            return 1;
+        }
+        if (fbp[(info.pitch / 2) + 16] != 0x5678u) {
+            fprintf(stderr, "blit copy mismatch: got 0x%x\n", fbp[(info.pitch / 2) + 16]);
+            return 1;
+        }
     }
 
-    fbp[info.pitch / 2] = 0x5678u;
-    copy.src_x = 0; copy.src_y = 1;
-    copy.dst_x = 16; copy.dst_y = 1;
-    copy.w = 1; copy.h = 1;
-    if (ioctl(fbfd, FBIO_BLIT_COPY, &copy) < 0) {
-        perror("FBIO_BLIT_COPY");
-        return 1;
-    }
-    if (fbp[(info.pitch / 2) + 16] != 0x5678u) {
-        fprintf(stderr, "blit copy mismatch: got 0x%x\n", fbp[(info.pitch / 2) + 16]);
-        return 1;
+    if (info.caps & PANO_FB_CAP_PALETTE) {
+        struct pano_fb_palette pal_save, pal_set, pal_get;
+        memset(&pal_save, 0, sizeof(pal_save));
+        pal_save.start = 42; pal_save.count = 1;
+        if (ioctl(fbfd, FBIOGET_PALETTE, &pal_save) < 0) {
+            perror("FBIOGET_PALETTE save");
+            return 1;
+        }
+        memset(&pal_set, 0, sizeof(pal_set));
+        pal_set.start = 42; pal_set.count = 1;
+        pal_set.entries[0] = 0x0012AB34u;
+        if (ioctl(fbfd, FBIOSET_PALETTE, &pal_set) < 0) {
+            perror("FBIOSET_PALETTE");
+            return 1;
+        }
+        memset(&pal_get, 0, sizeof(pal_get));
+        pal_get.start = 42; pal_get.count = 1;
+        if (ioctl(fbfd, FBIOGET_PALETTE, &pal_get) < 0 || pal_get.entries[0] != 0x0012AB34u) {
+            fprintf(stderr, "palette roundtrip mismatch: got 0x%x\n", (unsigned)pal_get.entries[0]);
+            return 1;
+        }
+        (void)ioctl(fbfd, FBIOSET_PALETTE, &pal_save);
     }
 
     memset(&cimg, 0, sizeof(cimg));

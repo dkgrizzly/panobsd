@@ -1467,7 +1467,8 @@ int XPutImage(Display *dpy, Drawable d, GC gc, XImage *image,
 
 	if (!dpy || !image || !image->data || width == 0 || height == 0)
 		return 0;
-	bpp_bytes = (image->bits_per_pixel <= 16) ? 2u : 4u;
+	bpp_bytes = (image->bits_per_pixel <= 8) ? 1u :
+	    ((image->bits_per_pixel <= 16) ? 2u : 4u);
 	row_bytes = (size_t)width * bpp_bytes;
 	raw_bytes = row_bytes * height;
 	pkt_bytes = 24u + PAD4(raw_bytes);
@@ -1531,7 +1532,10 @@ unsigned long XGetPixel(XImage *ximage, int x, int y)
 	const uint8_t *p;
 	if (!ximage || !ximage->data || x < 0 || y < 0 || x >= ximage->width || y >= ximage->height)
 		return 0;
-	if (ximage->bits_per_pixel <= 16) {
+	if (ximage->bits_per_pixel <= 8) {
+		p = (const uint8_t *)ximage->data + (size_t)y * (size_t)ximage->bytes_per_line + (size_t)x;
+		return *p;
+	} else if (ximage->bits_per_pixel <= 16) {
 		uint16_t v;
 		p = (const uint8_t *)ximage->data + (size_t)y * (size_t)ximage->bytes_per_line + (size_t)x * 2u;
 		memcpy(&v, p, 2);
@@ -1549,7 +1553,10 @@ int XPutPixel(XImage *ximage, int x, int y, unsigned long pixel)
 	uint8_t *p;
 	if (!ximage || !ximage->data || x < 0 || y < 0 || x >= ximage->width || y >= ximage->height)
 		return 0;
-	if (ximage->bits_per_pixel <= 16) {
+	if (ximage->bits_per_pixel <= 8) {
+		p = (uint8_t *)ximage->data + (size_t)y * (size_t)ximage->bytes_per_line + (size_t)x;
+		*p = (uint8_t)pixel;
+	} else if (ximage->bits_per_pixel <= 16) {
 		uint16_t v = (uint16_t)pixel;
 		p = (uint8_t *)ximage->data + (size_t)y * (size_t)ximage->bytes_per_line + (size_t)x * 2u;
 		memcpy(p, &v, 2);
@@ -1899,9 +1906,31 @@ static unsigned long pack_rgb_for_display(Display *dpy, unsigned r8, unsigned g8
 
 Status XAllocColor(Display *dpy, Colormap cmap, XColor *screen_in_out)
 {
-	(void)cmap;
 	if (!screen_in_out)
 		return 0;
+	if (dpy && dpy->screen.root_depth == 8) {
+		uint8_t *p = reserve_tx(dpy, 16);
+		xGenericReply rep;
+		const uint8_t *rb = (const uint8_t *)&rep;
+		if (!p)
+			return 0;
+		p[0] = X_AllocColor;
+		p[1] = 0;
+		wr16(p + 2, 4);
+		wr32(p + 4, (uint32_t)(cmap ? cmap : dpy->screen.cmap));
+		wr16(p + 8, screen_in_out->red);
+		wr16(p + 10, screen_in_out->green);
+		wr16(p + 12, screen_in_out->blue);
+		wr16(p + 14, 0);
+		if (wait_reply(dpy, dpy->seq, &rep, NULL, NULL) != 0)
+			return 0;
+		screen_in_out->red = rd16(rb + 8);
+		screen_in_out->green = rd16(rb + 10);
+		screen_in_out->blue = rd16(rb + 12);
+		screen_in_out->pixel = rd32(rb + 16);
+		return 1;
+	}
+	(void)cmap;
 	screen_in_out->pixel = pack_rgb_for_display(dpy,
 	    screen_in_out->red >> 8, screen_in_out->green >> 8, screen_in_out->blue >> 8);
 	return 1;
@@ -1979,6 +2008,36 @@ Status XAllocNamedColor(Display *dpy, Colormap cmap, const char *color_name,
     XColor *screen_def_return, XColor *exact_def_return)
 {
 	XColor c;
+	if (dpy && dpy->screen.root_depth == 8 && color_name) {
+		size_t n = strlen(color_name);
+		size_t pkt = 12u + PAD4(n);
+		uint8_t *p = reserve_tx(dpy, pkt);
+		xGenericReply rep;
+		const uint8_t *rb = (const uint8_t *)&rep;
+		if (!p)
+			return 0;
+		p[0] = X_AllocNamedColor;
+		p[1] = 0;
+		wr16(p + 2, (uint16_t)(pkt / 4u));
+		wr32(p + 4, (uint32_t)(cmap ? cmap : dpy->screen.cmap));
+		wr16(p + 8, (uint16_t)n);
+		wr16(p + 10, 0);
+		if (n > 0)
+			memcpy(p + 12, color_name, n);
+		if (wait_reply(dpy, dpy->seq, &rep, NULL, NULL) != 0)
+			return 0;
+		memset(&c, 0, sizeof(c));
+		c.pixel = rd32(rb + 8);
+		c.red = rd16(rb + 12);
+		c.green = rd16(rb + 14);
+		c.blue = rd16(rb + 16);
+		if (exact_def_return) *exact_def_return = c;
+		c.red = rd16(rb + 18);
+		c.green = rd16(rb + 20);
+		c.blue = rd16(rb + 22);
+		if (screen_def_return) *screen_def_return = c;
+		return 1;
+	}
 	if (!XParseColor(dpy, cmap, color_name, &c))
 		return 0;
 	if (exact_def_return) *exact_def_return = c;

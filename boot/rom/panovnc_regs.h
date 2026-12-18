@@ -104,6 +104,8 @@
 #define VID_CTRL_HSYNC_POS    (1u << 6)
 #define VID_CTRL_VSYNC_POS    (1u << 7)
 #define VID_CTRL_BLIT_IRQ_EN  (1u << 8)
+#define VID_CTRL_MIRROR_H0    (1u << 8)
+#define VID_CTRL_FMT_PAL8     (1u << 9)
 
 #define VID_STAT_VBLANK_IRQ    (1u << 0)
 #define VID_STAT_DMA_OVERRUN   (1u << 1)
@@ -136,6 +138,10 @@
 #define BLIT_OP_FILL      1u
 #define BLIT_OP_COPY      2u
 #define BLIT_FMT_RGB888   (1u << 2)
+#define BLIT_FMT_PAL8     (1u << 3)
+
+// Framebuffer 256-entry CLUT Palette (0x1000_6800..0x1000_6BFC, 0x00RRGGBB)
+#define REG_FB_PAL(i)     REG32(VID_BASE + 0x800u + (((uint32_t)(i) & 0xFFu) << 2))
 
 // Hardware 64x64 ARGB Cursor (0x1000_6280, Palette 0x400, Bitmap 0x1000)
 #define REG_CUR_CTRL      REG32(VID_BASE + 0x280u)

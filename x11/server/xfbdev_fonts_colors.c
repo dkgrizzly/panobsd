@@ -36,6 +36,8 @@ static int       g_nfont_path = 0;
 static SFont     g_fonts[MAX_OPEN_FONTS];
 static XFontObj *g_default_fixed = NULL;
 static SCursor   g_cursors[MAX_CURSORS];
+uint32_t         g_cmap[256];
+static uint8_t   g_cmap_rw[256];
 
 static uint16_t fc_rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static uint32_t fc_rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
@@ -579,6 +581,63 @@ static int lookup_named_rgb8(const char *name, uint8_t *r, uint8_t *g, uint8_t *
 	return 0;
 }
 
+void xfbdev_cmap_init(void)
+{
+	static const uint32_t ansi16[16] = {
+		0x00000000u, 0x00AA0000u, 0x0000AA00u, 0x00AA5500u,
+		0x000000AAu, 0x00AA00AAu, 0x0000AAAAu, 0x00AAAAAAu,
+		0x00555555u, 0x00FF5555u, 0x0055FF55u, 0x00FFFF55u,
+		0x005555FFu, 0x00FF55FFu, 0x0055FFFFu, 0x00FFFFFFu,
+	};
+	static const uint8_t steps[6] = { 0u, 51u, 102u, 153u, 204u, 255u };
+	uint32_t i, r, g, b;
+
+	for (i = 0; i < 16u; i++)
+		g_cmap[i] = ansi16[i];
+	for (r = 0; r < 6u; r++) {
+		for (g = 0; g < 6u; g++) {
+			for (b = 0; b < 6u; b++) {
+				uint32_t idx = 16u + r * 36u + g * 6u + b;
+				g_cmap[idx] = ((uint32_t)steps[r] << 16) |
+				    ((uint32_t)steps[g] << 8) | (uint32_t)steps[b];
+			}
+		}
+	}
+	for (i = 0; i < 24u; i++) {
+		uint32_t v = (i == 23u) ? 255u : (8u + i * 10u);
+		g_cmap[232u + i] = (v << 16) | (v << 8) | v;
+	}
+	memset(g_cmap_rw, 0, sizeof(g_cmap_rw));
+	xfbdev_hw_set_palette(0u, 256u, g_cmap);
+}
+
+uint8_t xfbdev_cmap_nearest(uint8_t r, uint8_t g, uint8_t b)
+{
+	uint32_t best_dist = 0x7FFFFFFFu;
+	uint8_t best_idx = 0u;
+	uint32_t i;
+
+	for (i = 0; i < 256u; i++) {
+		uint32_t c;
+		int dr, dg, db;
+		uint32_t d;
+		if (g_cmap_rw[i])
+			continue;
+		c = g_cmap[i];
+		dr = (int)r - (int)((c >> 16) & 0xFFu);
+		dg = (int)g - (int)((c >> 8) & 0xFFu);
+		db = (int)b - (int)(c & 0xFFu);
+		d = (uint32_t)(dr * dr + dg * dg + db * db);
+		if (d == 0u)
+			return (uint8_t)i;
+		if (d < best_dist) {
+			best_dist = d;
+			best_idx = (uint8_t)i;
+		}
+	}
+	return best_idx;
+}
+
 void xfbdev_handle_alloc_color(int ci, const uint8_t *req, size_t len)
 {
 	uint8_t rep[32];
@@ -591,6 +650,13 @@ void xfbdev_handle_alloc_color(int ci, const uint8_t *req, size_t len)
 	b16 = fc_rd16(req + 12);
 	px = xfbdev_argb_to_pixel((uint8_t)(r16 >> 8), (uint8_t)(g16 >> 8),
 	    (uint8_t)(b16 >> 8), g_scr_bpp);
+
+	if (g_scr_bpp == 8) {
+		uint32_t c = g_cmap[px & 0xFFu];
+		r16 = (uint16_t)(((c >> 16) & 0xFFu) * 257u);
+		g16 = (uint16_t)(((c >> 8) & 0xFFu) * 257u);
+		b16 = (uint16_t)((c & 0xFFu) * 257u);
+	}
 
 	memset(rep, 0, sizeof(rep));
 	rep[0] = 1;
@@ -607,6 +673,8 @@ void xfbdev_handle_alloc_named_color(int ci, const uint8_t *req, size_t len)
 	uint16_t nlen;
 	char name[128];
 	uint8_t r = 0, g = 0, b = 0;
+	uint8_t vr, vg, vb;
+	uint32_t px;
 	uint8_t rep[32];
 
 	if (len < 12u)
@@ -619,17 +687,128 @@ void xfbdev_handle_alloc_named_color(int ci, const uint8_t *req, size_t len)
 	name[nlen] = '\0';
 
 	(void)lookup_named_rgb8(name, &r, &g, &b);
+	px = xfbdev_argb_to_pixel(r, g, b, g_scr_bpp);
+	if (g_scr_bpp == 8) {
+		uint32_t c = g_cmap[px & 0xFFu];
+		vr = (uint8_t)((c >> 16) & 0xFFu);
+		vg = (uint8_t)((c >> 8) & 0xFFu);
+		vb = (uint8_t)(c & 0xFFu);
+	} else {
+		vr = r; vg = g; vb = b;
+	}
 	memset(rep, 0, sizeof(rep));
 	rep[0] = 1;
 	fc_wr16(rep + 2, g_clients[ci].seq);
-	fc_wr32(rep + 8, xfbdev_argb_to_pixel(r, g, b, g_scr_bpp));
+	fc_wr32(rep + 8, px);
 	fc_wr16(rep + 12, (uint16_t)r * 257u);
 	fc_wr16(rep + 14, (uint16_t)g * 257u);
 	fc_wr16(rep + 16, (uint16_t)b * 257u);
-	fc_wr16(rep + 18, (uint16_t)r * 257u);
-	fc_wr16(rep + 20, (uint16_t)g * 257u);
-	fc_wr16(rep + 22, (uint16_t)b * 257u);
+	fc_wr16(rep + 18, (uint16_t)vr * 257u);
+	fc_wr16(rep + 20, (uint16_t)vg * 257u);
+	fc_wr16(rep + 22, (uint16_t)vb * 257u);
 	xfbdev_send_pkt(ci, rep);
+}
+
+void xfbdev_handle_alloc_color_cells(int ci, const uint8_t *req, size_t len)
+{
+	uint8_t rep[32];
+	uint16_t ncolors, nplanes;
+	uint32_t *extra;
+	uint16_t got = 0, i;
+
+	if (len < 12u)
+		return;
+	ncolors = fc_rd16(req + 8);
+	nplanes = fc_rd16(req + 10);
+	extra = ncolors ? (uint32_t *)calloc((size_t)ncolors, 4u) : NULL;
+	if (extra && g_scr_bpp == 8) {
+		/* Allocate from upper gray/cube entries first so ANSI 0..15 stay intact */
+		for (i = 254u; i >= 16u && got < ncolors; i--) {
+			if (!g_cmap_rw[i]) {
+				g_cmap_rw[i] = 1u;
+				extra[got++] = (uint32_t)i;
+			}
+		}
+	}
+	memset(rep, 0, sizeof(rep));
+	rep[0] = 1;
+	fc_wr16(rep + 2, g_clients[ci].seq);
+	fc_wr32(rep + 4, (uint32_t)got);
+	fc_wr16(rep + 8, got);
+	fc_wr16(rep + 10, 0u);
+	(void)nplanes;
+	xfbdev_send_pkt(ci, rep);
+	if (got > 0 && extra) {
+		if (g_clients[ci].active && xfbdev_write_all(g_clients[ci].fd, extra, (size_t)got * 4u) != 0)
+			xfbdev_close_client(ci);
+	}
+	free(extra);
+}
+
+void xfbdev_handle_free_colors(int ci, const uint8_t *req, size_t len)
+{
+	int n, i;
+	(void)ci;
+	if (len < 12u || g_scr_bpp != 8)
+		return;
+	n = (int)((len - 12u) / 4u);
+	for (i = 0; i < n; i++) {
+		uint32_t px = fc_rd32(req + 12 + i * 4);
+		if (px < 256u)
+			g_cmap_rw[px] = 0u;
+	}
+}
+
+void xfbdev_handle_store_colors(int ci, const uint8_t *req, size_t len)
+{
+	int n, i;
+	(void)ci;
+	if (len < 8u || g_scr_bpp != 8)
+		return;
+	n = (int)((len - 8u) / 12u);
+	for (i = 0; i < n; i++) {
+		const uint8_t *it = req + 8 + i * 12;
+		uint32_t px = fc_rd32(it + 0);
+		uint8_t r8 = (uint8_t)(fc_rd16(it + 4) >> 8);
+		uint8_t g8 = (uint8_t)(fc_rd16(it + 6) >> 8);
+		uint8_t b8 = (uint8_t)(fc_rd16(it + 8) >> 8);
+		uint8_t flags = it[10];
+		if (px < 256u) {
+			uint32_t cur = g_cmap[px];
+			uint8_t cr = (flags & 1u) ? r8 : (uint8_t)((cur >> 16) & 0xFFu);
+			uint8_t cg = (flags & 2u) ? g8 : (uint8_t)((cur >> 8) & 0xFFu);
+			uint8_t cb = (flags & 4u) ? b8 : (uint8_t)(cur & 0xFFu);
+			g_cmap[px] = ((uint32_t)cr << 16) | ((uint32_t)cg << 8) | (uint32_t)cb;
+			xfbdev_hw_set_palette(px, 1u, &g_cmap[px]);
+		}
+	}
+}
+
+void xfbdev_handle_store_named_color(int ci, const uint8_t *req, size_t len)
+{
+	uint32_t px;
+	uint16_t nlen;
+	char name[128];
+	uint8_t r = 0, g = 0, b = 0;
+	(void)ci;
+	if (len < 16u || g_scr_bpp != 8)
+		return;
+	px = fc_rd32(req + 8);
+	nlen = fc_rd16(req + 12);
+	if (16u + nlen > len || px >= 256u)
+		return;
+	if (nlen >= sizeof(name)) nlen = sizeof(name) - 1u;
+	memcpy(name, req + 16, nlen);
+	name[nlen] = '\0';
+	if (lookup_named_rgb8(name, &r, &g, &b)) {
+		uint8_t flags = req[1];
+		uint32_t cur = g_cmap[px];
+		uint8_t cr = (flags & 1u) ? r : (uint8_t)((cur >> 16) & 0xFFu);
+		uint8_t cg = (flags & 2u) ? g : (uint8_t)((cur >> 8) & 0xFFu);
+		uint8_t cb = (flags & 4u) ? b : (uint8_t)(cur & 0xFFu);
+		g_cmap[px] = ((uint32_t)cr << 16) | ((uint32_t)cg << 8) | (uint32_t)cb;
+		xfbdev_hw_set_palette(px, 1u, &g_cmap[px]);
+	}
 }
 
 void xfbdev_handle_lookup_color(int ci, const uint8_t *req, size_t len)
@@ -637,6 +816,7 @@ void xfbdev_handle_lookup_color(int ci, const uint8_t *req, size_t len)
 	uint16_t nlen;
 	char name[128];
 	uint8_t r = 0, g = 0, b = 0;
+	uint8_t vr, vg, vb;
 	uint8_t rep[32];
 
 	if (len < 12u)
@@ -649,15 +829,24 @@ void xfbdev_handle_lookup_color(int ci, const uint8_t *req, size_t len)
 	name[nlen] = '\0';
 
 	(void)lookup_named_rgb8(name, &r, &g, &b);
+	if (g_scr_bpp == 8) {
+		uint8_t idx = xfbdev_cmap_nearest(r, g, b);
+		uint32_t c = g_cmap[idx];
+		vr = (uint8_t)((c >> 16) & 0xFFu);
+		vg = (uint8_t)((c >> 8) & 0xFFu);
+		vb = (uint8_t)(c & 0xFFu);
+	} else {
+		vr = r; vg = g; vb = b;
+	}
 	memset(rep, 0, sizeof(rep));
 	rep[0] = 1;
 	fc_wr16(rep + 2, g_clients[ci].seq);
 	fc_wr16(rep + 8,  (uint16_t)r * 257u);
 	fc_wr16(rep + 10, (uint16_t)g * 257u);
 	fc_wr16(rep + 12, (uint16_t)b * 257u);
-	fc_wr16(rep + 14, (uint16_t)r * 257u);
-	fc_wr16(rep + 16, (uint16_t)g * 257u);
-	fc_wr16(rep + 18, (uint16_t)b * 257u);
+	fc_wr16(rep + 14, (uint16_t)vr * 257u);
+	fc_wr16(rep + 16, (uint16_t)vg * 257u);
+	fc_wr16(rep + 18, (uint16_t)vb * 257u);
 	xfbdev_send_pkt(ci, rep);
 }
 

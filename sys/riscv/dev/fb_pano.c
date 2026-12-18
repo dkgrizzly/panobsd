@@ -184,9 +184,10 @@ static int fb_edid_valid = 0;
 static u_int8_t fb_edid_raw[128];
 static u_int16_t fb_width = 640;
 static u_int16_t fb_height = 480;
-static u_int16_t fb_pitch = 1280;
-static u_int8_t  fb_bpp = 16;
-static u_int32_t fb_size = 640u * 480u * 2u;
+static u_int16_t fb_pitch = 640;
+static u_int8_t  fb_bpp = 8;
+static u_int32_t fb_size = 640u * 480u;
+static u_int32_t fb_palette[256];
 static int fb_kd_mode = KD_TEXT;
 static int fb_cur_enabled = 0;
 
@@ -314,7 +315,7 @@ fb_read_ddc_edid(u_int8_t raw[128])
     return fb_edid_checksum_ok(raw) ? 0 : -1;
 }
 
-static int
+static int __attribute__((unused))
 fb_edid_supports(const u_int8_t *raw, u_int16_t w, u_int16_t h)
 {
     int i;
@@ -427,6 +428,40 @@ ch7301_powerdown(int head)
 }
 
 static void
+fb_flush_palette(u_int32_t start, u_int32_t count)
+{
+    u_int32_t i;
+
+    for (i = 0; i < count && (start + i) < 256u; i++)
+        PANO_FB_PAL(start + i) = fb_palette[start + i] & 0x00FFFFFFu;
+}
+
+static void
+fb_init_default_palette(void)
+{
+    static const u_int8_t steps[6] = { 0u, 51u, 102u, 153u, 204u, 255u };
+    u_int32_t i, r, g, b;
+
+    for (i = 0; i < 16u; i++)
+        fb_palette[i] = ansi_xrgb8888[i];
+    for (r = 0; r < 6u; r++) {
+        for (g = 0; g < 6u; g++) {
+            for (b = 0; b < 6u; b++) {
+                u_int32_t idx = 16u + r * 36u + g * 6u + b;
+                fb_palette[idx] = ((u_int32_t)steps[r] << 16) |
+                                  ((u_int32_t)steps[g] << 8) |
+                                  (u_int32_t)steps[b];
+            }
+        }
+    }
+    for (i = 0; i < 24u; i++) {
+        u_int32_t v = (i == 23u) ? 255u : (8u + i * 10u);
+        fb_palette[232u + i] = (v << 16) | (v << 8) | v;
+    }
+    fb_flush_palette(0u, 256u);
+}
+
+static void
 fb_blit_wait(void)
 {
     while (PANO_VID_STATUS(0) & PANO_VID_STAT_BLIT_BUSY)
@@ -450,7 +485,8 @@ fb_hw_fill_async(u_int16_t x, u_int16_t y, u_int16_t w, u_int16_t h, u_int32_t c
     PANO_BLIT_SIZE     = (((u_int32_t)h & 0xFFFu) << 16) | (w & 0xFFFu);
     PANO_BLIT_COLOR    = color;
     PANO_BLIT_CTRL     = PANO_BLIT_OP_FILL |
-                         (fb_bpp == 32 ? PANO_BLIT_FMT_RGB888 : 0u);
+                         (fb_bpp == 8 ? PANO_BLIT_FMT_PAL8 :
+                         (fb_bpp == 32 ? PANO_BLIT_FMT_RGB888 : 0u));
 }
 
 static void
@@ -485,7 +521,8 @@ fb_hw_copy_async(u_int16_t sx, u_int16_t sy, u_int16_t dx, u_int16_t dy,
     PANO_BLIT_DST_XY   = (((u_int32_t)dy & 0xFFFu) << 16) | (dx & 0xFFFu);
     PANO_BLIT_SIZE     = (((u_int32_t)h & 0xFFFu) << 16) | (w & 0xFFFu);
     PANO_BLIT_CTRL     = PANO_BLIT_OP_COPY |
-                         (fb_bpp == 32 ? PANO_BLIT_FMT_RGB888 : 0u);
+                         (fb_bpp == 8 ? PANO_BLIT_FMT_PAL8 :
+                         (fb_bpp == 32 ? PANO_BLIT_FMT_RGB888 : 0u));
 }
 
 static void
@@ -500,6 +537,8 @@ static u_int32_t
 fb_attr_fg(u_int8_t attr)
 {
     u_int8_t idx = attr & 0x0Fu;
+    if (fb_bpp == 8)
+        return (u_int32_t)idx;
     return (fb_bpp == 32) ? ansi_xrgb8888[idx] : ansi_rgb565[idx];
 }
 
@@ -507,6 +546,8 @@ static u_int32_t
 fb_attr_bg(u_int8_t attr)
 {
     u_int8_t idx = (attr >> 4) & 0x0Fu;
+    if (fb_bpp == 8)
+        return (u_int32_t)idx;
     return (fb_bpp == 32) ? ansi_xrgb8888[idx] : ansi_rgb565[idx];
 }
 
@@ -537,7 +578,36 @@ fb_render_cell(u_int16_t row, u_int16_t col, int cursor_inv)
     px0 = (u_int32_t)col * FB_GLYPH_W;
 
     fb_blit_wait();
-    if (fb_bpp == 32) {
+    if (fb_bpp == 8) {
+        u_int32_t fg8 = fg & 0xFFu;
+        u_int32_t bg8 = bg & 0xFFu;
+        u_int32_t bg32 = bg8 | (bg8 << 8) | (bg8 << 16) | (bg8 << 24);
+        for (y = 0; y < 2; y++) {
+            volatile u_int32_t *lt = (volatile u_int32_t *)(PANO_FB_KSEG1 +
+                (py0 + (u_int32_t)y) * fb_pitch + px0);
+            volatile u_int32_t *lb = (volatile u_int32_t *)(PANO_FB_KSEG1 +
+                (py0 + 18u + (u_int32_t)y) * fb_pitch + px0);
+            lt[0] = bg32; lt[1] = bg32;
+            lb[0] = bg32; lb[1] = bg32;
+        }
+        for (y = 0; y < 8; y++) {
+            u_int8_t bits = g[y];
+            volatile u_int32_t *l0 = (volatile u_int32_t *)(PANO_FB_KSEG1 +
+                (py0 + 2u + (u_int32_t)y * 2u) * fb_pitch + px0);
+            volatile u_int32_t *l1 = (volatile u_int32_t *)(PANO_FB_KSEG1 +
+                (py0 + 3u + (u_int32_t)y * 2u) * fb_pitch + px0);
+            u_int32_t w0 = ((bits & 0x80u) ? fg8 : bg8) |
+                           (((bits & 0x40u) ? fg8 : bg8) << 8) |
+                           (((bits & 0x20u) ? fg8 : bg8) << 16) |
+                           (((bits & 0x10u) ? fg8 : bg8) << 24);
+            u_int32_t w1 = ((bits & 0x08u) ? fg8 : bg8) |
+                           (((bits & 0x04u) ? fg8 : bg8) << 8) |
+                           (((bits & 0x02u) ? fg8 : bg8) << 16) |
+                           (((bits & 0x01u) ? fg8 : bg8) << 24);
+            l0[0] = w0; l0[1] = w1;
+            l1[0] = w0; l1[1] = w1;
+        }
+    } else if (fb_bpp == 32) {
         for (y = 0; y < 2; y++) {
             volatile u_int32_t *lt = (volatile u_int32_t *)(PANO_FB_KSEG1 +
                 (py0 + (u_int32_t)y) * fb_pitch) + px0;
@@ -883,12 +953,11 @@ fb_apply_mode_internal(const struct fb_mode_desc *m, u_int8_t bpp)
     u_int32_t pitch, sz, ctrl;
     u_int16_t new_cols, new_rows;
 
-    if (!m || (bpp != 16 && bpp != 32))
-        return EINVAL;
-    if (bpp == 32 && (m->width > 1280 || m->height > 720))
+    /* Temporarily limit scanout to mirrored 640x480 paletted 8bpp to conserve DDR2 bandwidth. */
+    if (!m || m->width != 640 || m->height != 480 || bpp != 8)
         return EINVAL;
 
-    pitch = (u_int32_t)m->width * (bpp / 8u);
+    pitch = (u_int32_t)m->width;
     sz = pitch * (u_int32_t)m->height;
     if (sz > PANO_FB_MAX_SIZE)
         return ENOMEM;
@@ -903,14 +972,15 @@ fb_apply_mode_internal(const struct fb_mode_desc *m, u_int8_t bpp)
     fb_bpp    = bpp;
     fb_size   = sz;
 
-    ctrl = PANO_VID_CTRL_EN | PANO_VID_CTRL_EXT_PIXCLK |
-           (bpp == 32 ? PANO_VID_CTRL_FMT_RGB888 : 0u) |
+    ctrl = PANO_VID_CTRL_EN | PANO_VID_CTRL_EXT_PIXCLK | PANO_VID_CTRL_FMT_PAL8 |
            (m->hsync_pos ? PANO_VID_CTRL_HSYNC_POS : 0u) |
            (m->vsync_pos ? PANO_VID_CTRL_VSYNC_POS : 0u);
     fb_head_ctrl_mode = ctrl;
     fb_program_head(0, m, bpp, ctrl, fb_head_ox[0], fb_head_oy[0]);
-    if (fb_head_present[1] && fb_head_enabled[1] && fb_head_mirror)
-        fb_program_head(1, m, bpp, ctrl, 0u, 0u);
+    if (fb_head_present[1] && fb_head_enabled[1]) {
+        fb_head_mirror = 1;
+        fb_program_head(1, m, bpp, ctrl | PANO_VID_CTRL_MIRROR_H0, 0u, 0u);
+    }
 
     new_cols = fb_width / FB_GLYPH_W;
     new_rows = fb_height / FB_GLYPH_H;
@@ -948,6 +1018,7 @@ fb_set_kdmode(int mode)
     } else {
         PANO_CUR_CTRL = 0u;
         fb_cur_enabled = 0;
+        fb_init_default_palette();
         fb_redraw_all_cells();
     }
     return 0;
@@ -1002,7 +1073,8 @@ fb_pano_attach(int unit)
     fb_head_present[1] = (PANO_VID_STATUS(0) & PANO_VID_STAT_DUAL_HEAD_CAP) ? 1 : 0;
     fb_head_mirror     = 1;
     fb_head_enabled[1] = fb_head_present[1];
-    (void)fb_apply_mode_internal(best, 16);
+    fb_init_default_palette();
+    (void)fb_apply_mode_internal(best, 8);
 
     printf("fb0: %ux%ux%u (VT100 %ux%u%s%s) at 0x%08x\n",
         fb_width, fb_height, fb_bpp, fb_cols, fb_rows,
@@ -1100,18 +1172,17 @@ fbioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p)
         inf->rows       = fb_rows;
         inf->kd_mode    = (u_int32_t)fb_kd_mode;
         inf->caps       = PANO_FB_CAP_BLIT2D | PANO_FB_CAP_CURSOR |
+                          PANO_FB_CAP_PALETTE |
                           (fb_head_present[1] ? PANO_FB_CAP_DUAL_HEAD : 0u);
         inf->edid_valid = (u_int32_t)fb_edid_valid;
-        inf->mode_count = NUM_FB_MODES;
+        inf->mode_count = 1u;
         return 0;
     }
     case FBIOSET_MODE: {
         struct pano_fb_mode *rm = (struct pano_fb_mode *)data;
-        size_t i;
-        for (i = 0; i < NUM_FB_MODES; i++) {
-            if (fb_modes[i].width == rm->width && fb_modes[i].height == rm->height)
-                return fb_apply_mode_internal(&fb_modes[i], (u_int8_t)(rm->bpp ? rm->bpp : 16));
-        }
+        u_int8_t req_bpp = (u_int8_t)(rm->bpp ? rm->bpp : 8u);
+        if (rm->width == 640u && rm->height == 480u && req_bpp == 8u)
+            return fb_apply_mode_internal(&fb_modes[0], 8u);
         return EINVAL;
     }
     case FBIO_BLIT_FILL: {
@@ -1235,46 +1306,36 @@ fbioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p)
             return 0;
         }
 
-        fb_head_mirror = hm->mirror ? 1 : 0;
-        if (fb_head_mirror) {
-            for (i = 0; i < NUM_FB_MODES; i++) {
-                if (fb_modes[i].width == fb_width && fb_modes[i].height == fb_height) {
-                    m = &fb_modes[i];
-                    break;
-                }
-            }
-            if (!m)
-                m = &fb_modes[0];
-            ox = 0u;
-            oy = 0u;
-            ctrl = fb_head_ctrl_mode;
-        } else {
-            u_int32_t req_w = hm->width ? hm->width : fb_width;
-            u_int32_t req_h = hm->height ? hm->height : fb_height;
-            u_int32_t max_off;
-            for (i = 0; i < NUM_FB_MODES; i++) {
-                if (fb_modes[i].width == req_w && fb_modes[i].height == req_h) {
-                    m = &fb_modes[i];
-                    break;
-                }
-            }
-            if (!m)
-                return EINVAL;
-            if (hm->origin_x >= 4096u || hm->origin_y >= 4096u)
-                return EINVAL;
-            max_off = (hm->origin_y + m->height) * (u_int32_t)fb_pitch +
-                      (hm->origin_x + m->width) * ((u_int32_t)fb_bpp / 8u);
-            if (max_off > PANO_FB_MAX_SIZE)
-                return ENOMEM;
-            ox = hm->origin_x;
-            oy = hm->origin_y;
-            ctrl = PANO_VID_CTRL_EN | PANO_VID_CTRL_EXT_PIXCLK |
-                   (fb_bpp == 32 ? PANO_VID_CTRL_FMT_RGB888 : 0u) |
-                   (m->hsync_pos ? PANO_VID_CTRL_HSYNC_POS : 0u) |
-                   (m->vsync_pos ? PANO_VID_CTRL_VSYNC_POS : 0u);
-        }
+        if (!hm->mirror)
+            return EINVAL;
+        fb_head_mirror = 1;
+        ox = 0u;
+        oy = 0u;
+        m = &fb_modes[0];
+        ctrl = fb_head_ctrl_mode | PANO_VID_CTRL_MIRROR_H0;
         fb_head_enabled[1] = 1;
         fb_program_head(1, m, fb_bpp, ctrl, (u_int16_t)ox, (u_int16_t)oy);
+        return 0;
+    }
+    case FBIOGET_PALETTE: {
+        struct pano_fb_palette *pal = (struct pano_fb_palette *)data;
+        u_int32_t i;
+        if (pal->start >= 256u || pal->count == 0u || pal->count > 256u ||
+            (pal->start + pal->count) > 256u)
+            return EINVAL;
+        for (i = 0; i < pal->count; i++)
+            pal->entries[i] = fb_palette[pal->start + i] & 0x00FFFFFFu;
+        return 0;
+    }
+    case FBIOSET_PALETTE: {
+        struct pano_fb_palette *pal = (struct pano_fb_palette *)data;
+        u_int32_t i;
+        if (pal->start >= 256u || pal->count == 0u || pal->count > 256u ||
+            (pal->start + pal->count) > 256u)
+            return EINVAL;
+        for (i = 0; i < pal->count; i++)
+            fb_palette[pal->start + i] = pal->entries[i] & 0x00FFFFFFu;
+        fb_flush_palette(pal->start, pal->count);
         return 0;
     }
     default:

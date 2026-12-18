@@ -10,7 +10,7 @@
 | `0x1000_3000 – 0x1000_3FFF` | `4 KB` | Audio Clock & I2C Master | Shared I2C bus (`WM8750` / `CH7301C` / EDID) and G2 audio DCM control |
 | `0x1000_4000 – 0x1000_4FFF` | `4 KB` | Audio I2S DMA Engine | `WM8750` stereo 16/24-bit I2S TX/RX + DDR2 DMA ring (`ARB_AUD` priority: `VID0 > VID1 > AUD > BLIT > DC > IC`) |
 | `0x1000_5000 – 0x1000_5FFF` | `4 KB` | Ethernet MAC + MDIO | `10/100/1000 Mbps` GMII/MII MAC (`Marvell 88E1119R`) |
-| `0x1000_6000 – 0x1000_7FFF` | `8 KB` | Display, 2D Blitter & HW Cursor | Dual `CH7301C` scanout (`DVI0`/`DVI1`), `FillRect`/`CopyRect`, `64x64` ARGB cursor |
+| `0x1000_6000 – 0x1000_7FFF` | `8 KB` | Display, 2D Blitter & HW Cursor | Dual `CH7301C` scanout (`DVI0`/`DVI1`), `FillRect`/`CopyRect` (`BLIT_FMT_PAL8` bit 3), `VID_CTRL_FMT_PAL8` (bit 9), `VID_CTRL_MIRROR_H0` (Head 1 bit 8, zero Head 1 DMA), 256×24-bit FB CLUT at `+0x800..+0xBFC` (`0x00RRGGBB`), `64x64` ARGB cursor |
 | `0x1000_8000 – 0x1000_8FFF` | `4 KB` | Crypto Accelerator | `crypto0` (`/dev/crypto`, major `23`, `PTCR` `0x50544352`): AES-128/256, AES-GCM, GHASH, ChaCha20, RNG for Mbed TLS offload |
 | `0x2000_0000 – 0x2007_FFFF` | `512 KB` | ULPI USB Host | `SMSC USB3300` ULPI + `USB2514` hub (`480 Mbps` HS + FS/LS, 512 B BRAM TX/RX at `0x400`/`0x800`, HW chirp, `PING`/`NYET`, `SSPLIT`/`CSPLIT`) |
 | `0x3000_0000 – 0x3000_3FFF` | `16 KB` | Scratchpad SRAM | Zero-wait kernel fast stack / hot buffers |

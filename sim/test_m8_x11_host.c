@@ -280,6 +280,72 @@ int main(void)
 	XCloseDisplay(dpy);
 	if (stop_server() != 0)
 		return 1;
+
+	/* Also verify 640x480 paletted 8bpp (PseudoColor) server path */
+	{
+		Display *d8 = NULL;
+		Window r8, w8;
+		GC gc8;
+		XColor sc8, ex8;
+		XImage *ri8;
+		unsigned long p8;
+		int k;
+
+		unlink("build/x11_sock/X10");
+		server_pid = fork();
+		if (server_pid < 0) {
+			perror("fork 8bpp");
+			return 1;
+		}
+		if (server_pid == 0) {
+			execl(srv_path, "Xfbdev", "-mock", "640x480x8", "-nolisten", "tcp", "-display", ":10", (char *)NULL);
+			_exit(127);
+		}
+		for (k = 0; k < 100; k++) {
+			d8 = XOpenDisplay(":10");
+			if (d8) break;
+			usleep(20000);
+		}
+		if (!d8 || DefaultDepth(d8, 0) != 8 ||
+		    DefaultVisual(d8, 0)->c_class != PseudoColor ||
+		    DisplayWidth(d8, 0) != 640 || DisplayHeight(d8, 0) != 480) {
+			fprintf(stderr, "FAIL: 8bpp PseudoColor setup mismatch (depth=%d cls=%d %dx%d)\n",
+			    d8 ? DefaultDepth(d8, 0) : -1,
+			    d8 ? DefaultVisual(d8, 0)->c_class : -1,
+			    d8 ? DisplayWidth(d8, 0) : -1,
+			    d8 ? DisplayHeight(d8, 0) : -1);
+			if (d8) XCloseDisplay(d8);
+			(void)stop_server();
+			return 1;
+		}
+		r8 = DefaultRootWindow(d8);
+		w8 = XCreateSimpleWindow(d8, r8, 10, 10, 40, 40, 0, BlackPixel(d8, 0), WhitePixel(d8, 0));
+		XMapWindow(d8, w8);
+		gc8 = XCreateGC(d8, w8, 0, NULL);
+		if (!XAllocNamedColor(d8, DefaultColormap(d8, 0), "red", &sc8, &ex8)) {
+			fprintf(stderr, "FAIL: 8bpp XAllocNamedColor red\n");
+			XCloseDisplay(d8);
+			(void)stop_server();
+			return 1;
+		}
+		XSetForeground(d8, gc8, sc8.pixel);
+		XFillRectangle(d8, w8, gc8, 4, 4, 16, 16);
+		XSync(d8, False);
+		ri8 = XGetImage(d8, w8, 8, 8, 4, 4, AllPlanes, ZPixmap);
+		p8 = ri8 ? XGetPixel(ri8, 1, 1) : 0xFFFFFFFFul;
+		if (!ri8 || p8 != sc8.pixel || p8 >= 256ul) {
+			fprintf(stderr, "FAIL: 8bpp GetImage mismatch got=0x%lx exp=0x%lx\n", p8, sc8.pixel);
+			if (ri8) XDestroyImage(ri8);
+			XCloseDisplay(d8);
+			(void)stop_server();
+			return 1;
+		}
+		XDestroyImage(ri8);
+		XCloseDisplay(d8);
+		if (stop_server() != 0)
+			return 1;
+		printf("PASS: test_m8_x11_host 8bpp PseudoColor (640x480x8)\n");
+	}
 	return 0;
 
 fail:

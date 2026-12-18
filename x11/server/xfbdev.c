@@ -97,8 +97,8 @@ static uint8_t  *g_fb_ptr = NULL;
 static uint32_t  g_fb_map_bytes = 0;
 uint16_t         g_scr_w = 640;
 uint16_t         g_scr_h = 480;
-static uint32_t  g_scr_pitch = 1280;
-uint8_t          g_scr_bpp = 16;
+static uint32_t  g_scr_pitch = 640;
+uint8_t          g_scr_bpp = 8;
 static int       g_cur_mode_idx = 0;
 static int       g_forced_w = 0, g_forced_h = 0, g_forced_bpp = 0;
 
@@ -158,7 +158,9 @@ static void sig_handler(int sig)
 
 static uint32_t white_pixel(void)
 {
-	return (g_scr_bpp == 32) ? 0x00FFFFFFu : 0xFFFFu;
+	if (g_scr_bpp == 32) return 0x00FFFFFFu;
+	if (g_scr_bpp == 8) return 15u; /* palette index 15 is pure white in default xterm-256 cmap */
+	return 0xFFFFu;
 }
 
 static int write_all_nb(int fd, const void *buf, size_t len)
@@ -277,6 +279,24 @@ static int find_mode_index(int w, int h)
 	return -1;
 }
 
+void xfbdev_hw_set_palette(uint32_t start, uint32_t count, const uint32_t *entries)
+{
+#if !defined(__linux__)
+	if (!g_mock_mode && g_fb_fd >= 0 && entries && count > 0u && start < 256u) {
+		struct pano_fb_palette pal;
+		uint32_t n = (start + count > 256u) ? (256u - start) : count;
+		uint32_t i;
+		pal.start = start;
+		pal.count = n;
+		for (i = 0; i < n; i++)
+			pal.entries[i] = entries[i] & 0x00FFFFFFu;
+		(void)ioctl(g_fb_fd, FBIOSET_PALETTE, &pal);
+	}
+#else
+	(void)start; (void)count; (void)entries;
+#endif
+}
+
 static int apply_display_mode(int mode_idx)
 {
 	if (mode_idx < 0 || mode_idx >= NUM_MODES)
@@ -285,7 +305,7 @@ static int apply_display_mode(int mode_idx)
 	if (g_mock_mode) {
 		uint16_t nw = k_modes[mode_idx].width;
 		uint16_t nh = k_modes[mode_idx].height;
-		uint32_t pitch = (uint32_t)nw * ((g_scr_bpp == 32) ? 4u : 2u);
+		uint32_t pitch = (uint32_t)nw * ((g_scr_bpp == 32) ? 4u : ((g_scr_bpp == 8) ? 1u : 2u));
 		uint32_t need = pitch * nh;
 		uint8_t *nf = (uint8_t *)realloc(g_fb_ptr, need);
 		if (!nf)
@@ -306,9 +326,11 @@ static int apply_display_mode(int mode_idx)
 		struct pano_fb_mode md;
 		struct pano_fb_info inf;
 
-		md.width = k_modes[mode_idx].width;
-		md.height = k_modes[mode_idx].height;
-		md.bpp = g_scr_bpp;
+		if (mode_idx != 0)
+			return -1;
+		md.width = 640u;
+		md.height = 480u;
+		md.bpp = 8u;
 		if (ioctl(g_fb_fd, FBIOSET_MODE, &md) < 0)
 			return -1;
 		if (ioctl(g_fb_fd, FBIOGET_INFO, &inf) < 0)
@@ -317,7 +339,7 @@ static int apply_display_mode(int mode_idx)
 		g_scr_h = (uint16_t)inf.height;
 		g_scr_pitch = inf.pitch;
 		g_scr_bpp = (uint8_t)inf.bpp;
-		g_cur_mode_idx = mode_idx;
+		g_cur_mode_idx = 0;
 		if (g_ptr_x >= g_scr_w) g_ptr_x = g_scr_w - 1;
 		if (g_ptr_y >= g_scr_h) g_ptr_y = g_scr_h - 1;
 		memset(g_fb_ptr, 0, inf.fb_size <= g_fb_map_bytes ? inf.fb_size : g_fb_map_bytes);
@@ -332,6 +354,8 @@ static int init_display_and_input(void)
 {
 	if (g_mock_mode) {
 		g_scr_bpp = (uint8_t)(g_forced_bpp ? g_forced_bpp : 16);
+		if (g_scr_bpp == 8)
+			xfbdev_cmap_init();
 		if (g_forced_w > 0 && g_forced_h > 0) {
 			int idx = find_mode_index(g_forced_w, g_forced_h);
 			g_cur_mode_idx = (idx >= 0) ? idx : 1;
@@ -348,9 +372,7 @@ static int init_display_and_input(void)
 #if !defined(__linux__)
 	{
 		struct pano_fb_info inf;
-		struct pano_fb_edid ed;
 		int kd_gfx = KD_GRAPHICS;
-		int target_idx = 0;
 
 		g_fb_fd = open("/dev/fb0", O_RDWR);
 		if (g_fb_fd < 0) {
@@ -373,39 +395,19 @@ static int init_display_and_input(void)
 			return -1;
 		}
 
-		g_scr_bpp = (uint8_t)(g_forced_bpp ? g_forced_bpp : 16);
-		if (g_forced_w > 0 && g_forced_h > 0) {
-			int fi = find_mode_index(g_forced_w, g_forced_h);
-			target_idx = (fi >= 0) ? fi : 0;
-		} else if (ioctl(g_fb_fd, FBIOGET_EDID, &ed) == 0 && ed.valid) {
-			int i;
-			for (i = NUM_MODES - 1; i >= 0; i--) {
-				if (edid_supports_mode(ed.raw, k_modes[i].width, k_modes[i].height)) {
-					target_idx = i;
-					break;
-				}
-			}
-		} else {
-			int cur = find_mode_index((int)inf.width, (int)inf.height);
-			target_idx = (cur >= 0) ? cur : 0;
-		}
-
-		if (apply_display_mode(target_idx) != 0)
+		/* Temporarily limit scanout to mirrored 640x480 paletted 8bpp. */
+		g_scr_bpp = 8;
+		g_head1_mode = 1;
+		if (apply_display_mode(0) != 0)
 			return -1;
+		xfbdev_cmap_init();
 
 		if (inf.caps & PANO_FB_CAP_DUAL_HEAD) {
 			struct pano_fb_head_mode hm;
 			memset(&hm, 0, sizeof(hm));
 			hm.head = 1;
-			if (g_head1_mode == 0) {
-				hm.enable = 0;
-			} else if (g_head1_mode == 2) {
-				hm.enable = 1;
-				hm.mirror = 0;
-			} else {
-				hm.enable = 1;
-				hm.mirror = 1;
-			}
+			hm.enable = 1;
+			hm.mirror = 1;
 			(void)ioctl(g_fb_fd, FBIOSET_HEAD_MODE, &hm);
 		}
 
@@ -764,7 +766,7 @@ uint32_t xfbdev_argb_to_pixel(uint8_t r, uint8_t g, uint8_t b, uint8_t depth)
 	if (depth <= 1)
 		return (r | g | b) ? 1u : 0u;
 	if (depth == 8)
-		return (uint32_t)r;
+		return (uint32_t)xfbdev_cmap_nearest(r, g, b);
 	if (depth <= 16)
 		return (((uint32_t)(r >> 3)) << 11) | (((uint32_t)(g >> 2)) << 5) | ((uint32_t)(b >> 3));
 	return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
@@ -776,8 +778,11 @@ void xfbdev_pixel_to_argb(uint32_t px, uint8_t depth, uint8_t *a, uint8_t *r, ui
 		uint8_t v = (px & 1u) ? 255u : 0u;
 		*a = v; *r = v; *g = v; *b = v;
 	} else if (depth == 8) {
-		uint8_t v = (uint8_t)(px & 0xffu);
-		*a = v; *r = v; *g = v; *b = v;
+		uint32_t c = g_cmap[px & 0xffu];
+		*a = (uint8_t)(px & 0xffu);
+		*r = (uint8_t)((c >> 16) & 0xffu);
+		*g = (uint8_t)((c >> 8) & 0xffu);
+		*b = (uint8_t)(c & 0xffu);
 	} else if (depth <= 16) {
 		uint8_t r5 = (uint8_t)((px >> 11) & 0x1fu);
 		uint8_t g6 = (uint8_t)((px >> 5) & 0x3fu);
@@ -912,6 +917,8 @@ static void fb_put_pixel_raw(int x, int y, uint32_t px)
 	if (g_scr_bpp == 32) {
 		uint32_t *row = (uint32_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
 		row[x] = px;
+	} else if (g_scr_bpp == 8) {
+		g_fb_ptr[(uint32_t)y * g_scr_pitch + (uint32_t)x] = (uint8_t)px;
 	} else {
 		uint16_t *row = (uint16_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
 		row[x] = (uint16_t)px;
@@ -925,6 +932,8 @@ static uint32_t fb_get_pixel_raw(int x, int y)
 	if (g_scr_bpp == 32) {
 		const uint32_t *row = (const uint32_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
 		return row[x];
+	} else if (g_scr_bpp == 8) {
+		return g_fb_ptr[(uint32_t)y * g_scr_pitch + (uint32_t)x];
 	} else {
 		const uint16_t *row = (const uint16_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
 		return row[x];
@@ -1056,7 +1065,7 @@ void xfbdev_drawable_put_argb(Drawable d, int x, int y, uint32_t argb)
 		if (pm) {
 			uint32_t px;
 			if (pm->depth == 32) px = argb;
-			else if (pm->depth == 8) px = a;
+			else if (pm->depth == 8) px = (r | g | b) ? xfbdev_argb_to_pixel(r, g, b, 8) : a;
 			else px = xfbdev_argb_to_pixel(r, g, b, pm->depth);
 			pm_put_pixel_raw(pm, x, y, px);
 		}
@@ -1780,12 +1789,21 @@ static void send_conn_setup_reply(int ci)
 
 	memset(&vis, 0, sizeof(vis));
 	vis.visualID = 0x21u;
-	vis.c_class = TrueColor;
-	vis.bitsPerRGB = (g_scr_bpp == 32) ? 8 : 6;
-	vis.colormapEntries = (g_scr_bpp == 32) ? 256 : 64;
-	vis.redMask   = (g_scr_bpp == 32) ? 0x00FF0000u : 0xF800u;
-	vis.greenMask = (g_scr_bpp == 32) ? 0x0000FF00u : 0x07E0u;
-	vis.blueMask  = (g_scr_bpp == 32) ? 0x000000FFu : 0x001Fu;
+	if (g_scr_bpp == 8) {
+		vis.c_class = PseudoColor;
+		vis.bitsPerRGB = 8;
+		vis.colormapEntries = 256;
+		vis.redMask   = 0u;
+		vis.greenMask = 0u;
+		vis.blueMask  = 0u;
+	} else {
+		vis.c_class = TrueColor;
+		vis.bitsPerRGB = (g_scr_bpp == 32) ? 8 : 6;
+		vis.colormapEntries = (g_scr_bpp == 32) ? 256 : 64;
+		vis.redMask   = (g_scr_bpp == 32) ? 0x00FF0000u : 0xF800u;
+		vis.greenMask = (g_scr_bpp == 32) ? 0x0000FF00u : 0x07E0u;
+		vis.blueMask  = (g_scr_bpp == 32) ? 0x000000FFu : 0x001Fu;
+	}
 
 	p = buf;
 	memcpy(p, &sp, sizeof(sp)); p += sizeof(sp);
@@ -1817,12 +1835,13 @@ static void handle_randr_req(int ci, const uint8_t *req, size_t len)
 
 	case X_RRGetScreenInfo: {
 		uint8_t ext[NUM_MODES * 8];
+		int nmodes = g_mock_mode ? NUM_MODES : 1;
 		int i;
 		rep[1] = RR_Rotate_0;
-		wr32(rep + 4, (uint32_t)(NUM_MODES * 2));
-		wr16(rep + 8, (uint16_t)NUM_MODES);
+		wr32(rep + 4, (uint32_t)(nmodes * 2));
+		wr16(rep + 8, (uint16_t)nmodes);
 		wr16(rep + 10, (uint16_t)g_cur_mode_idx);
-		for (i = 0; i < NUM_MODES; i++) {
+		for (i = 0; i < nmodes; i++) {
 			uint8_t *e = ext + i * 8;
 			wr16(e + 0, k_modes[i].width);
 			wr16(e + 2, k_modes[i].height);
@@ -1830,7 +1849,7 @@ static void handle_randr_req(int ci, const uint8_t *req, size_t len)
 			wr16(e + 6, (uint16_t)(k_modes[i].height / 4));
 		}
 		send_client_pkt(ci, rep);
-		if (g_clients[ci].active && write_all_nb(g_clients[ci].fd, ext, sizeof(ext)) != 0)
+		if (g_clients[ci].active && write_all_nb(g_clients[ci].fd, ext, (size_t)nmodes * 8u) != 0)
 			close_client(ci);
 		break;
 	}
@@ -2964,6 +2983,10 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 	case X_GetFontPath:        xfbdev_handle_get_font_path(ci); break;
 	case X_AllocColor:         xfbdev_handle_alloc_color(ci, req, len); break;
 	case X_AllocNamedColor:    xfbdev_handle_alloc_named_color(ci, req, len); break;
+	case X_AllocColorCells:    xfbdev_handle_alloc_color_cells(ci, req, len); break;
+	case X_FreeColors:         xfbdev_handle_free_colors(ci, req, len); break;
+	case X_StoreColors:        xfbdev_handle_store_colors(ci, req, len); break;
+	case X_StoreNamedColor:    xfbdev_handle_store_named_color(ci, req, len); break;
 	case X_QueryColors:        xfbdev_handle_query_colors(ci, req, len); break;
 	case X_LookupColor:        xfbdev_handle_lookup_color(ci, req, len); break;
 	case X_CreateCursor:       xfbdev_handle_create_cursor(ci, req, len); break;
@@ -3280,13 +3303,15 @@ static void parse_args(int argc, char **argv)
 	int i;
 	for (i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "-mock") == 0 && i + 1 < argc) {
+			int mbpp = 0;
 			g_mock_mode = 1;
-			sscanf(argv[++i], "%dx%d", &g_forced_w, &g_forced_h);
+			if (sscanf(argv[++i], "%dx%dx%d", &g_forced_w, &g_forced_h, &mbpp) == 3 && mbpp > 0)
+				g_forced_bpp = (mbpp == 8) ? 8 : ((mbpp == 24 || mbpp == 32) ? 32 : 16);
 		} else if (strcmp(argv[i], "-screen") == 0 && i + 1 < argc) {
 			sscanf(argv[++i], "%dx%dx%d", &g_forced_w, &g_forced_h, &g_forced_bpp);
 		} else if (strcmp(argv[i], "-depth") == 0 && i + 1 < argc) {
 			int d = atoi(argv[++i]);
-			g_forced_bpp = (d == 24 || d == 32) ? 32 : 16;
+			g_forced_bpp = (d == 8) ? 8 : ((d == 24 || d == 32) ? 32 : 16);
 		} else if (strcmp(argv[i], "-auth") == 0 && i + 1 < argc) {
 			g_auth_opt = argv[++i];
 		} else if (strcmp(argv[i], "-fp") == 0 && i + 1 < argc) {
@@ -3353,7 +3378,8 @@ int main(int argc, char **argv)
 	g_root->height = g_scr_h;
 	g_root->mapped = 1;
 	g_root->has_bg_pixel = 1;
-	g_root->bg_pixel = (g_scr_bpp == 32) ? 0x00203848u : 0x21C9u;
+	g_root->bg_pixel = (g_scr_bpp == 32) ? 0x00203848u :
+	    ((g_scr_bpp == 8) ? (uint32_t)xfbdev_cmap_nearest(0x20u, 0x38u, 0x48u) : 0x21C9u);
 	draw_win_border_and_bg(g_root);
 
 	if (open_listen_sockets() != 0) {

@@ -73,6 +73,11 @@
 #define X_ImageText16           77
 #define X_AllocColor            84
 #define X_AllocNamedColor       85
+#define X_AllocColorCells       86
+#define X_AllocColorPlanes      87
+#define X_FreeColors            88
+#define X_StoreColors           89
+#define X_StoreNamedColor       90
 #define X_QueryColors           91
 #define X_LookupColor           92
 #define X_CreateCursor          93

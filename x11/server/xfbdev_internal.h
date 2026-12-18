@@ -105,6 +105,7 @@ extern uint16_t g_kbd_mods;
 extern uint16_t g_ptr_mods;
 extern SClient  g_clients[MAX_CLIENTS];
 extern SWin    *g_root;
+extern uint32_t g_cmap[256];
 
 /* Shared inline packet helpers implemented in xfbdev.c */
 int  xfbdev_write_all(int fd, const void *buf, size_t len);
@@ -119,6 +120,7 @@ uint32_t xfbdev_drawable_get_argb(Drawable d, int x, int y);
 void     xfbdev_drawable_put_argb(Drawable d, int x, int y, uint32_t argb);
 uint32_t xfbdev_argb_to_pixel(uint8_t r, uint8_t g, uint8_t b, uint8_t depth);
 void     xfbdev_pixel_to_argb(uint32_t px, uint8_t depth, uint8_t *a, uint8_t *r, uint8_t *g, uint8_t *b);
+void     xfbdev_hw_set_palette(uint32_t start, uint32_t count, const uint32_t *entries);
 
 /* Auth & host access control (xfbdev_auth.c) */
 void xfbdev_auth_set_file(const char *path);
@@ -147,8 +149,14 @@ void      xfbdev_handle_query_text_extents(int ci, const uint8_t *req, size_t le
 void      xfbdev_handle_list_fonts(int ci, const uint8_t *req, size_t len, int with_info);
 void      xfbdev_handle_set_font_path(int ci, const uint8_t *req, size_t len);
 void      xfbdev_handle_get_font_path(int ci);
+void      xfbdev_cmap_init(void);
+uint8_t   xfbdev_cmap_nearest(uint8_t r, uint8_t g, uint8_t b);
 void      xfbdev_handle_alloc_color(int ci, const uint8_t *req, size_t len);
 void      xfbdev_handle_alloc_named_color(int ci, const uint8_t *req, size_t len);
+void      xfbdev_handle_alloc_color_cells(int ci, const uint8_t *req, size_t len);
+void      xfbdev_handle_free_colors(int ci, const uint8_t *req, size_t len);
+void      xfbdev_handle_store_colors(int ci, const uint8_t *req, size_t len);
+void      xfbdev_handle_store_named_color(int ci, const uint8_t *req, size_t len);
 void      xfbdev_handle_lookup_color(int ci, const uint8_t *req, size_t len);
 void      xfbdev_handle_query_colors(int ci, const uint8_t *req, size_t len);
 void      xfbdev_handle_create_cursor(int ci, const uint8_t *req, size_t len);

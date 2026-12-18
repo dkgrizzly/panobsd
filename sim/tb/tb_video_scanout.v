@@ -512,6 +512,56 @@ module tb_video_scanout;
         end
 
         $display("PASS [XRGB8888 scanout + offset origin + clipped cursor + overrun=0]");
+
+        // Test 3: Paletted 8bpp CLUT (0x800..0xBFF) + unaligned origin (1,0) + cursor overlay
+        ahb_write(32'h1000_6800 + (32'h42 * 4), 32'h00_AA_55_CC); // index 0x42
+        ahb_write(32'h1000_6800 + (32'h43 * 4), 32'h00_11_22_33); // index 0x43
+        // Fill 80x20 paletted 8bpp at 0x10000 pitch 80 with 0x42
+        ahb_write(32'h1000_6204, 32'h0001_0000);
+        ahb_write(32'h1000_620C, 32'd80);
+        ahb_write(32'h1000_6214, 32'd0);
+        ahb_write(32'h1000_6218, {16'd20, 16'd80});
+        ahb_write(32'h1000_621C, 32'h0000_0042);
+        ahb_write(32'h1000_6200, 32'h9); // OP_FILL | FMT_PAL8 (bit 3)
+        ahb_read(32'h1000_6004, st_val);
+        while (st_val[3]) ahb_read(32'h1000_6004, st_val);
+        // Paint 1x1 pixel at (3, 0) with 0x43
+        ahb_write(32'h1000_6214, {16'd0, 16'd3});
+        ahb_write(32'h1000_6218, {16'd1, 16'd1});
+        ahb_write(32'h1000_621C, 32'h0000_0043);
+        ahb_write(32'h1000_6200, 32'h9);
+        ahb_read(32'h1000_6004, st_val);
+        while (st_val[3]) ahb_read(32'h1000_6004, st_val);
+
+        ahb_write(32'h1000_6280, 32'd0); // disable cursor for clean background readback
+        ahb_write(32'h1000_6000, 32'd0);
+        ahb_write(32'h1000_6008, 32'h0001_0000);
+        ahb_write(32'h1000_600C, 32'd80);
+        ahb_write(32'h1000_6024, {16'd0, 16'd1}); // origin x=1 -> virt(3,0) appears at screen(2,0)
+        ahb_write(32'h1000_6004, 32'h0000_0013);
+        ahb_write(32'h1000_6000, 32'h0000_0209); // EN + FMT_PAL8 (bit 9) + VSYNC_IRQ_EN
+
+        capture_next_frame();
+        capture_next_frame();
+        ahb_read(32'h1000_6004, st_val);
+        if (st_val[1] !== 1'b0) begin
+            $display("FAIL: PAL8 dma_overrun asserted! status=0x%08x", st_val);
+            $finish;
+        end
+        if (cap_frame[0][0] !== 24'hAA_55_CC) begin
+            $display("FAIL: PAL8 px(0,0) = 0x%06x exp 0xAA55CC", cap_frame[0][0]);
+            $finish;
+        end
+        if (cap_frame[0][2] !== 24'h11_22_33) begin
+            $display("FAIL: PAL8 unaligned px(2,0) = 0x%06x exp 0x112233", cap_frame[0][2]);
+            $finish;
+        end
+        if (cap_frame[0][3] !== 24'hAA_55_CC) begin
+            $display("FAIL: PAL8 px(3,0) = 0x%06x exp 0xAA55CC", cap_frame[0][3]);
+            $finish;
+        end
+        $display("PASS [PAL8 CLUT scanout + unaligned origin + overrun=0]");
+
         $display("ALL M3 VIDEO_SCANOUT TESTS PASSED");
         $finish;
     end

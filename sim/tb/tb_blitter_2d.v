@@ -15,6 +15,7 @@ module tb_blitter_2d;
     reg                  cmd_go     = 1'b0;
     reg [1:0]            cmd_op     = 2'd0;
     reg                  fmt_rgb888 = 1'b0;
+    reg                  fmt_pal8   = 1'b0;
     reg [MEM_ADDR_W-1:0] dst_base   = 25'd0;
     reg [MEM_ADDR_W-1:0] src_base   = 25'd0;
     reg [15:0]           pitch      = 16'd128;
@@ -38,6 +39,7 @@ module tb_blitter_2d;
         .cmd_go          (cmd_go),
         .cmd_op          (cmd_op),
         .fmt_rgb888      (fmt_rgb888),
+        .fmt_pal8        (fmt_pal8),
         .dst_base        (dst_base),
         .src_base        (src_base),
         .pitch           (pitch),
@@ -64,7 +66,7 @@ module tb_blitter_2d;
     );
 
     // Wide streaming FillRect verification instance (WIDE_FILL=1)
-    reg                  w_cmd_go = 1'b0, w_fmt_rgb888 = 1'b0;
+    reg                  w_cmd_go = 1'b0, w_fmt_rgb888 = 1'b0, w_fmt_pal8 = 1'b0;
     reg [1:0]            w_cmd_op = 2'd0;
     reg [MEM_ADDR_W-1:0] w_dst_base = 25'd0, w_src_base = 25'd0;
     reg [15:0]           w_pitch = 16'd128;
@@ -102,6 +104,7 @@ module tb_blitter_2d;
         .cmd_go          (w_cmd_go),
         .cmd_op          (w_cmd_op),
         .fmt_rgb888      (w_fmt_rgb888),
+        .fmt_pal8        (w_fmt_pal8),
         .dst_base        (w_dst_base),
         .src_base        (w_src_base),
         .pitch           (w_pitch),
@@ -440,6 +443,69 @@ module tb_blitter_2d;
                 $finish;
             end
             $display("PASS [WIDE_FILL] (stream_wr_cnt=%0d)", stream_wr_cnt);
+        end
+
+        // Paletted 8bpp FillRect + Overlap-Safe CopyRect test (unaligned pitch=640)
+        begin : test_pal8
+            integer r, c, addr, errs_p;
+            integer widx;
+            reg [7:0] ref8 [0:(RAM_WORDS*4)-1];
+            for (widx = 0; widx < RAM_WORDS*4; widx = widx + 1) begin
+                ref8[widx] = 8'd0;
+            end
+            for (widx = 0; widx < RAM_WORDS; widx = widx + 1) begin
+                u_ram.mem[widx] = 32'd0;
+            end
+
+            // Fill 37x5 @ (3, 1) pitch 640 with index 0xA7
+            for (r = 0; r < 5; r = r + 1)
+                for (c = 0; c < 37; c = c + 1)
+                    ref8[(1 + r) * 640 + (3 + c)] = 8'hA7;
+            @(negedge clk);
+            cmd_op = 2'd1; fmt_rgb888 = 1'b0; fmt_pal8 = 1'b1;
+            dst_base = 25'd0; src_base = 25'd0; pitch = 16'd640;
+            dst_x = 12'd3; dst_y = 12'd1; width = 12'd37; height = 12'd5;
+            fill_color = 32'h0000_00A7; cmd_go = 1'b1;
+            @(negedge clk); cmd_go = 1'b0;
+            while (!done_pulse) @(posedge clk);
+
+            // Paint distinct marker strip at (3, 1)..(12, 1) -> copy overlapping right (5, 1) and down (6, 2)
+            for (c = 0; c < 10; c = c + 1) begin
+                for (r = 0; r < 2; r = r + 1)
+                    ref8[(1 + r) * 640 + (3 + c)] = 8'h20 + c[7:0] + r[7:0];
+            end
+            @(negedge clk);
+            for (c = 0; c < 10; c = c + 1) begin
+                for (r = 0; r < 2; r = r + 1) begin
+                    addr = (1 + r) * 640 + (3 + c);
+                    u_ram.mem[addr >> 2][(addr & 3)*8 +: 8] = ref8[addr];
+                end
+            end
+
+            // Same-row rightward overlapping copy (3,1) -> (6,1), w=10, h=2
+            for (r = 0; r < 2; r = r + 1)
+                for (c = 9; c >= 0; c = c - 1)
+                    ref8[(1 + r) * 640 + (6 + c)] = ref8[(1 + r) * 640 + (3 + c)];
+            @(negedge clk);
+            cmd_op = 2'd2; fmt_rgb888 = 1'b0; fmt_pal8 = 1'b1;
+            src_x = 12'd3; src_y = 12'd1; dst_x = 12'd6; dst_y = 12'd1;
+            width = 12'd10; height = 12'd2; cmd_go = 1'b1;
+            @(negedge clk); cmd_go = 1'b0;
+            while (!done_pulse) @(posedge clk);
+            @(posedge clk);
+
+            errs_p = 0;
+            for (widx = 0; widx < 4096; widx = widx + 1) begin
+                reg [31:0] exp_p;
+                exp_p = {ref8[widx*4+3], ref8[widx*4+2], ref8[widx*4+1], ref8[widx*4+0]};
+                if (u_ram.mem[widx] !== exp_p) begin
+                    if (errs_p < 8)
+                        $display("FAIL [PAL8] word %0d: got 0x%08x exp 0x%08x", widx, u_ram.mem[widx], exp_p);
+                    errs_p = errs_p + 1;
+                end
+            end
+            if (errs_p != 0) $finish;
+            $display("PASS [PAL8 fill + overlap-safe copy]");
         end
 
         $display("ALL M3 BLITTER_2D TESTS PASSED");

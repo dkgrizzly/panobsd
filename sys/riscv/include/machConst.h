@@ -167,6 +167,8 @@
 #define PANO_VID_CTRL_HSYNC_POS     (1u << 6)
 #define PANO_VID_CTRL_VSYNC_POS     (1u << 7)
 #define PANO_VID_CTRL_BLIT_IRQ_EN   (1u << 8)
+#define PANO_VID_CTRL_MIRROR_H0     (1u << 8)
+#define PANO_VID_CTRL_FMT_PAL8      (1u << 9)
 
 #define PANO_VID_STAT_VBLANK_IRQ    (1u << 0)
 #define PANO_VID_STAT_DMA_OVERRUN   (1u << 1)
@@ -198,6 +200,8 @@
 #define PANO_BLIT_OP_FILL       1u
 #define PANO_BLIT_OP_COPY       2u
 #define PANO_BLIT_FMT_RGB888    (1u << 2)
+#define PANO_BLIT_FMT_PAL8      (1u << 3)
+#define PANO_FB_PAL(i)          (*(volatile unsigned *)(PANO_VID_BASE + 0x800u + (((unsigned)(i) & 0xFFu) << 2)))
 
 #define PANO_CUR_CTRL           (*(volatile unsigned *)(PANO_VID_BASE + 0x280u))
 #define PANO_CUR_POS            (*(volatile unsigned *)(PANO_VID_BASE + 0x284u))

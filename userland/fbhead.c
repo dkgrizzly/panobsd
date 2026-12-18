@@ -60,8 +60,10 @@ run_dualhead_test(int fd)
 
     memset(&hi, 0, sizeof(hi));
     hi.head = 1;
-    if (ioctl(fd, FBIOGET_HEAD_INFO, &hi) < 0 || !hi.present || !hi.enabled || !hi.mirror) {
-        fprintf(stderr, "fbhead: unexpected initial head1 state\n");
+    if (ioctl(fd, FBIOGET_HEAD_INFO, &hi) < 0 || !hi.present || !hi.enabled || !hi.mirror ||
+        hi.width != 640u || hi.height != 480u || hi.bpp != 8u) {
+        fprintf(stderr, "fbhead: unexpected initial head1 state (%ux%ux%u mir=%u)\n",
+                (unsigned)hi.width, (unsigned)hi.height, (unsigned)hi.bpp, (unsigned)hi.mirror);
         return 1;
     }
 
@@ -85,20 +87,8 @@ run_dualhead_test(int fd)
     hm.mirror = 0;
     hm.width = 640;
     hm.height = 480;
-    hm.origin_x = 16;
-    hm.origin_y = 8;
-    if (ioctl(fd, FBIOSET_HEAD_MODE, &hm) < 0) {
-        perror("fbhead independent");
-        return 1;
-    }
-    memset(&hi, 0, sizeof(hi));
-    hi.head = 1;
-    if (ioctl(fd, FBIOGET_HEAD_INFO, &hi) < 0 || !hi.enabled || hi.mirror ||
-        hi.width != 640u || hi.height != 480u ||
-        hi.origin_x != 16u || hi.origin_y != 8u || !hi.clk_locked) {
-        fprintf(stderr, "fbhead: independent verification failed (en=%u mir=%u org=%u,%u lock=%u)\n",
-                (unsigned)hi.enabled, (unsigned)hi.mirror,
-                (unsigned)hi.origin_x, (unsigned)hi.origin_y, (unsigned)hi.clk_locked);
+    if (ioctl(fd, FBIOSET_HEAD_MODE, &hm) == 0) {
+        fprintf(stderr, "fbhead: expected non-mirrored mode to be rejected\n");
         return 1;
     }
 
@@ -113,7 +103,8 @@ run_dualhead_test(int fd)
     memset(&hi, 0, sizeof(hi));
     hi.head = 1;
     if (ioctl(fd, FBIOGET_HEAD_INFO, &hi) < 0 || !hi.enabled || !hi.mirror ||
-        hi.origin_x != 0u || hi.origin_y != 0u) {
+        hi.width != 640u || hi.height != 480u || hi.bpp != 8u ||
+        hi.origin_x != 0u || hi.origin_y != 0u || !hi.clk_locked) {
         fprintf(stderr, "fbhead: mirror restore failed\n");
         return 1;
     }
