@@ -127,6 +127,8 @@ static void		usage();
 
 static char *curdir;			/* startup directory */
 static char *objdir;			/* where we chdir'ed to */
+static Boolean customSysPath = FALSE;
+static Lst varPrints;			/* Variables to print via -V */
 
 /*-
  * MainParseArgs --
@@ -153,12 +155,27 @@ MainParseArgs(argc, argv)
 
 	optind = 1;	/* since we're called more than once */
 #ifdef notyet
-# define OPTFLAGS "BD:I:L:PSd:ef:ij:knqrst"
+# define OPTFLAGS "BC:D:I:L:PSV:d:ef:ij:km:nqrst"
 #else
-# define OPTFLAGS "D:I:d:ef:ij:knqrst"
+# define OPTFLAGS "C:D:I:V:d:ef:ij:km:nqrst"
 #endif
 rearg:	while((c = getopt(argc, argv, OPTFLAGS)) != EOF) {
 		switch(c) {
+		case 'C': {
+			static char newcd[MAXPATHLEN + 1];
+			if (chdir(optarg) == -1)
+				Fatal("make: chdir(%s): %s.", optarg, strerror(errno));
+			if (getcwd(newcd, MAXPATHLEN) == NULL)
+				Fatal("make: getcwd: %s.", strerror(errno));
+			curdir = newcd;
+			objdir = newcd;
+			Var_Set(".CURDIR", curdir, VAR_GLOBAL);
+			Var_Set(".OBJDIR", objdir, VAR_GLOBAL);
+			setenv("PWD", objdir, 1);
+			Dir_End();
+			Dir_Init();
+			break;
+		}
 		case 'D':
 			Var_Set(optarg, "1", VAR_GLOBAL);
 			Var_Append(MAKEFLAGS, "-D", VAR_GLOBAL);
@@ -283,6 +300,23 @@ rearg:	while((c = getopt(argc, argv, OPTFLAGS)) != EOF) {
 			touchFlag = TRUE;
 			Var_Append(MAKEFLAGS, "-t", VAR_GLOBAL);
 			break;
+		case 'V':
+			if (varPrints == NULL)
+				varPrints = Lst_Init(FALSE);
+			(void)Lst_AtEnd(varPrints, (ClientData)optarg);
+			break;
+		case 'm': {
+			extern Lst sysIncPath;
+			if (!customSysPath) {
+				while (!Lst_IsEmpty(sysIncPath))
+					Lst_Remove(sysIncPath, Lst_First(sysIncPath));
+				customSysPath = TRUE;
+			}
+			Dir_AddDir(sysIncPath, optarg);
+			Var_Append(MAKEFLAGS, "-m", VAR_GLOBAL);
+			Var_Append(MAKEFLAGS, optarg, VAR_GLOBAL);
+			break;
+		}
 		default:
 		case '?':
 			usage();
@@ -636,6 +670,26 @@ main(argc, argv)
 	 * time to add the default search path to their lists...
 	 */
 	Suff_DoPaths();
+
+	if (varPrints != NULL && !Lst_IsEmpty(varPrints)) {
+		LstNode ln;
+		for (ln = Lst_First(varPrints); ln != NILLNODE; ln = Lst_Succ(ln)) {
+			char *vname = (char *)Lst_Datum(ln);
+			char *vp1 = NULL;
+			char *val = Var_Value(vname, VAR_GLOBAL, &vp1);
+			if (val != NULL) {
+				char *exp = Var_Subst(NULL, val, VAR_GLOBAL, FALSE);
+				printf("%s\n", exp ? exp : "");
+				free(exp);
+			} else {
+				printf("\n");
+			}
+			if (vp1)
+				free(vp1);
+		}
+		Lst_Destroy(varPrints, NOFREE);
+		return (0);
+	}
 
 	/* print the initial graph, if the user requested it */
 	if (DEBUG(GRAPH1))

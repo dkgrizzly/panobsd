@@ -123,6 +123,9 @@ int      setenv __P((const char *, const char *, int));
 
 #if !defined(_ANSI_SOURCE) && !defined(_POSIX_SOURCE)
 void    *alloca __P((size_t));      /* built-in for gcc */
+#if defined(__GNUC__) && !defined(alloca)
+#define alloca(sz) __builtin_alloca(sz)
+#endif
                     /* getcap(3) functions */
 char    *getbsize __P((int *, long *));
 char    *cgetcap __P((char *, char *, int));

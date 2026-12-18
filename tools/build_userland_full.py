@@ -562,6 +562,53 @@ def build_all_libs() -> None:
         ["-std=gnu99", f"-I{lssl_dir / 'include'}", f"-I{lmbed_cfg_dir}"],
     )
 
+    # 17. libncurses & libpanel (ncurses 6.0)
+    nc_src = ROOT / "lib" / "libncurses"
+    nc_bld = UBUILD / "libncurses_build"
+    if not (nc_bld / "include" / "curses.head").exists():
+        if nc_bld.exists():
+            shutil.rmtree(nc_bld)
+        shutil.copytree(nc_src, nc_bld, symlinks=True)
+    for d in ("lib", "objects"):
+        (nc_bld / d).mkdir(parents=True, exist_ok=True)
+    nc_cflags = " ".join(UCFLAGS + ["-Wno-sign-compare", "-Wno-maybe-uninitialized", "-Wno-attributes"])
+    nc_build_cppflags = "-DHAVE_CONFIG_H -DUSE_BUILD_CC -I../ncurses -I. -I../include"
+    nc_target_cppflags = "-DHAVE_CONFIG_H -I. -I../include -I../ncurses -DNDEBUG"
+    run(["make", "-C", str(nc_bld / "include"), "all"])
+    nc_mk_args = [
+        f"-j{MAX_WORKERS}",
+        f"CC={CC}",
+        f"CPP={CC} -E",
+        f"AR={AR}",
+        "ARFLAGS=rcs",
+        f"RANLIB={RANLIB}",
+        "BUILD_CC=gcc",
+        f"BUILD_CPPFLAGS={nc_build_cppflags}",
+        "BUILD_CCFLAGS=-O2",
+        f"CPPFLAGS={nc_target_cppflags}",
+        f"CFLAGS={nc_cflags}",
+    ]
+    run(["make", "-C", str(nc_bld / "ncurses")] + nc_mk_args + ["../lib/libncurses.a"])
+    run(["make", "-C", str(nc_bld / "panel")] + nc_mk_args + ["../lib/libpanel.a"])
+    shutil.copy2(nc_bld / "lib" / "libncurses.a", SYSLIB / "libncurses.a")
+    shutil.copy2(nc_bld / "lib" / "libncurses.a", SYSLIB / "libtinfo.a")
+    shutil.copy2(nc_bld / "lib" / "libpanel.a", SYSLIB / "libpanel.a")
+    run([RANLIB, str(SYSLIB / "libncurses.a")])
+    run([RANLIB, str(SYSLIB / "libtinfo.a")])
+    run([RANLIB, str(SYSLIB / "libpanel.a")])
+    (SYSINC / "ncurses").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(nc_bld / "include" / "curses.h", SYSINC / "ncurses.h")
+    shutil.copy2(nc_bld / "include" / "curses.h", SYSINC / "ncurses" / "curses.h")
+    shutil.copy2(nc_bld / "include" / "curses.h", SYSINC / "ncurses" / "ncurses.h")
+    for hname in ("term.h", "unctrl.h", "ncurses_dll.h", "panel.h", "term_entry.h", "tic.h", "termcap.h"):
+        hp = nc_bld / "include" / hname
+        if not hp.exists() and (nc_bld / "panel" / hname).exists():
+            hp = nc_bld / "panel" / hname
+        if hp.exists():
+            shutil.copy2(hp, SYSINC / hname)
+            shutil.copy2(hp, SYSINC / "ncurses" / hname)
+    print("Built libncurses.a & libpanel.a (ncurses 6.0)")
+
 
 def eval_mk_cond(expr: str) -> bool:
     s = re.sub(r"\s+", " ", expr.strip())
@@ -918,6 +965,8 @@ def build_one_prog(cat: str, sd: str, src_dir: Path) -> Tuple[str, bool, str, Li
             norm_ldadd.append("-lcrypto")
         if ("-lssl" in norm_ldadd or "-lcrypto" in norm_ldadd) and "-lmbedtls" not in norm_ldadd:
             norm_ldadd.append("-lmbedtls")
+        if "-lncurses" in norm_ldadd or "-lpanel" in norm_ldadd:
+            extra_cflags.insert(0, f"-I{SYSINC / 'ncurses'}")
         ldadd = norm_ldadd
 
         raw_srcs = expand_vars(vm.get("SRCS", []), vm, src_dir)
@@ -998,15 +1047,19 @@ def seed_rootfs_full() -> None:
 
     for rel in [
         "bin", "sbin", "usr/bin", "usr/sbin", "usr/libexec", "usr/games",
-        "usr/share/misc", "etc", "etc/defaults", "etc/rc.d", "etc/ssl", "dev",
-        "var/run", "var/log", "mnt", "home",
+        "usr/local/bin", "usr/local/sbin", "usr/local/man/man1",
+        "usr/local/man/man5", "usr/local/man/man8", "usr/local/share",
+        "usr/share/misc", "usr/share/terminfo", "etc", "etc/defaults",
+        "etc/rc.d", "etc/ssl", "etc/opkg", "dev", "var/run", "var/log",
+        "var/cache/opkg", "var/lib/opkg/lists", "var/lib/opkg/info",
+        "mnt", "home",
     ]:
         (ROOTFS_FULL / rel).mkdir(parents=True, exist_ok=True)
     tmp_dir = ROOTFS_FULL / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(tmp_dir, 0o1777)
 
-    for rel_file in ("var/run/utmp", "var/log/wtmp"):
+    for rel_file in ("var/run/utmp", "var/log/wtmp", "var/lib/opkg/status"):
         fp = ROOTFS_FULL / rel_file
         fp.write_bytes(b"")
         os.chmod(fp, 0o644)
@@ -1031,11 +1084,75 @@ def seed_rootfs_full() -> None:
     if more_help.exists():
         shutil.copy2(more_help, ROOTFS_FULL / "usr" / "share" / "misc" / "more.help")
 
+    opkg_dir = ROOT / "contrib" / "opkg"
+    for cfg in ("options.conf", "sources.conf"):
+        dst_cfg = ROOTFS_FULL / "etc" / "opkg" / cfg
+        shutil.copy2(opkg_dir / cfg, dst_cfg)
+        os.chmod(dst_cfg, 0o644)
+
+    terminfo_src = ROOT / "lib" / "libncurses" / "misc" / "terminfo.src"
+    terminfo_dst = ROOTFS_FULL / "usr" / "share" / "terminfo"
+    run([
+        "tic", "-x",
+        "-e", "vt100,vt102,vt220,xterm,xterm-color,xterm-256color,ansi,dumb,screen,linux,cons25",
+        "-o", str(terminfo_dst),
+        str(terminfo_src),
+    ])
+
     vmunix_strip = BUILD / "vmunix.strip"
     if vmunix_strip.exists():
         vmunix_dst = ROOTFS_FULL / "vmunix"
         shutil.copy2(vmunix_strip, vmunix_dst)
         os.chmod(vmunix_dst, 0o755)
+
+
+def build_opkg() -> None:
+    """Build native /usr/bin/opkg from contrib/opkg into ROOTFS_FULL."""
+    opkg_dir = ROOT / "contrib" / "opkg"
+    opkg_work = UBUILD / "progs" / "contrib" / "opkg"
+    opkg_work.mkdir(parents=True, exist_ok=True)
+    vm = parse_makefile(opkg_dir / "Makefile")
+    raw_srcs = expand_vars(vm.get("SRCS", []), vm, opkg_dir)
+    extra_cflags = [
+        "-std=gnu99",
+        f"-I{opkg_dir}",
+        f"-I{ROOT / 'lib' / 'libarchive'}",
+        '-DHOST_CPU_STR="riscv32"',
+        '-DDATADIR="/usr/lib"',
+        '-DVERSION="0.3.2-PanoBSD"',
+        "-DHAVE_SOLVER_INTERNAL",
+        "-Wno-sign-compare",
+        "-Wno-maybe-uninitialized",
+    ]
+    objs: List[Path] = []
+    tasks = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
+        for idx, s in enumerate(raw_srcs):
+            src = opkg_dir / s
+            obj = opkg_work / f"{idx}_{src.stem}.o"
+            objs.append(obj)
+            tasks.append(ex.submit(compile_obj, src, obj, extra_cflags))
+        for fut in concurrent.futures.as_completed(tasks):
+            ok, msg = fut.result()
+            if not ok:
+                raise RuntimeError(f"opkg failed:\n{msg}")
+
+    elf = opkg_work / "opkg.elf"
+    out_bin = ROOTFS_FULL / "usr" / "bin" / "opkg"
+    out_bin.parent.mkdir(parents=True, exist_ok=True)
+    link_cmd = (
+        [CC]
+        + ULDFLAGS
+        + ["-o", str(elf), str(SYSLIB / "crt0.o")]
+        + [str(o) for o in objs]
+        + ["-larchive", "-lz", "-lutil", "-lc", "-lgcc"]
+    )
+    res = subprocess.run(link_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"opkg link failed:\n{res.stdout}")
+    run([STRIP, "-s", "-o", str(out_bin), str(elf)])
+    os.chmod(out_bin, 0o755)
+    print(f"Built /usr/bin/opkg ({len(objs)} objs, {out_bin.stat().st_size // 1024} KB)")
 
 
 def generate_manifest(out_manifest: Path) -> None:
@@ -1145,6 +1262,10 @@ def main() -> int:
     for vp, msg in sorted(failures):
         fail_text.append(f"=== {vp} ===\n{msg.strip()}\n")
     fail_log.write_text("\n".join(fail_text))
+
+    print("=== Building /usr/bin/opkg ===")
+    build_opkg()
+    built.append("/usr/bin/opkg")
 
     print("=== Building X11R6 + XRandR (Xfbdev, libX11, twm, xterm, xrandr, xsetroot, xclock, xinit) ===")
     subprocess.run(

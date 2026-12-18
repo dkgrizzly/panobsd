@@ -2592,6 +2592,7 @@ Parse_Init ()
 	char *cp = NULL, *start;
 					/* avoid faults on read-only strings */
 	static char syspath[] = _PATH_DEFSYSPATH;
+	char *env_syspath = getenv("MAKESYSPATH");
     
     mainNode = NILGNODE;
     parseIncPath = Lst_Init (FALSE);
@@ -2600,10 +2601,11 @@ Parse_Init ()
     targCmds = Lst_Init (FALSE);
 
     /*
-     * Add the directories from the DEFSYSPATH (more than one may be given
-     * as dir1:...:dirn) to the system include path.
+     * Add the directories from MAKESYSPATH or DEFSYSPATH (more than one may
+     * be given as dir1:...:dirn) to the system include path.
      */
-    for (start = syspath; *start != '\0'; start = cp) {
+    start = (env_syspath != NULL && *env_syspath != '\0') ? strdup(env_syspath) : syspath;
+    for (; *start != '\0'; start = cp) {
 	for (cp = start; *cp != '\0' && *cp != ':'; cp++) 
 	    continue;
 	if (*cp == '\0') {

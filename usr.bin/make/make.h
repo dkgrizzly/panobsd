@@ -47,6 +47,36 @@
 #define _MAKE_H_
 
 #include <sys/types.h>
+#ifdef __linux__
+#include <sys/wait.h>
+#ifndef w_status
+union wait {
+	int w_status;
+	struct {
+		unsigned int w_termsig:7;
+		unsigned int w_coredump:1;
+		unsigned int w_retcode:8;
+		unsigned int w_filler:16;
+	} w_T;
+	struct {
+		unsigned int w_stopval:8;
+		unsigned int w_stopsig:8;
+		unsigned int w_filler2:16;
+	} w_S;
+};
+#define w_termsig  w_T.w_termsig
+#define w_coredump w_T.w_coredump
+#define w_retcode  w_T.w_retcode
+#define w_stopval  w_S.w_stopval
+#define w_stopsig  w_S.w_stopsig
+#undef WIFEXITED
+#define WIFEXITED(x)   (((x).w_status & 0x7f) == 0)
+#undef WIFSIGNALED
+#define WIFSIGNALED(x) (((signed char)(((x).w_status & 0x7f) + 1) >> 1) > 0)
+#undef WIFSTOPPED
+#define WIFSTOPPED(x)  (((x).w_status & 0xff) == 0x7f)
+#endif
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>

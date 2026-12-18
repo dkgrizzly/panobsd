@@ -23,6 +23,7 @@ HOST_SAN_FLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer -g
 HOST_SAN_ENV   := ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
 
 BUILD_DIR      := build
+PORTS_DIR      ?= ../panobsd-ports
 
 HAZARD3_INC    := -Irtl/third_party/hazard3 -Irtl/third_party/hazard3/arith
 HAZARD3_SRCS   := \
@@ -114,7 +115,7 @@ PV_VER_PATCH   := $(word 3,$(subst ., ,$(PV_VERSION)))
 PV_GIT_REV     := $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo 00000000)
 PV_GIT_DIRTY   := $(shell git status --porcelain 2>/dev/null | grep -q . && echo 1 || echo 0)
 
-.PHONY: help check-tools check-licenses check-privacy rv32-check \
+.PHONY: help check-tools check-licenses check-privacy rv32-check bmake \
         boot-rom panoboot mkspifs ufstool kernel-strip usb-root usb-root-full userland-full test-panoboot-host test-nfs-boot-host test-m2-verilator \
         test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator test-m7-verilator x11 test-m8-host \
         test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 test-m7-audio \
@@ -372,6 +373,17 @@ test-nfs-boot-host: $(BUILD_DIR) sim/test_nfs_boot_host.c sys/riscv/riscv/nfs_bo
 kernel: $(BUILD_DIR)
 	$(MAKE) -f sys/riscv/conf/kernel.mk TOPDIR=$(CURDIR) KBUILD=$(CURDIR)/$(BUILD_DIR)/kernel RVPREFIX=$(RV_PREFIX)
 
+$(BUILD_DIR)/bmake: $(BUILD_DIR) $(wildcard usr.bin/make/*.c usr.bin/make/*.h usr.bin/make/lst.lib/*.c)
+	@mkdir -p $(BUILD_DIR)/bmake_objs/lst.lib
+	gcc -O2 -std=gnu89 -fcommon -Iusr.bin/make \
+		-DMACHINE='"riscv"' -DMACHINE_ARCH='"riscv32"' \
+		-D_PATH_DEFSYSPATH='"$(CURDIR)/share/mk-riscv"' \
+		-Wno-unused-result -Wno-format-truncation -Wno-implicit-function-declaration \
+		-Wno-deprecated-declarations -Wno-return-type -Wno-pointer-sign \
+		usr.bin/make/*.c usr.bin/make/lst.lib/*.c -o $@
+
+bmake: $(BUILD_DIR)/bmake
+
 userland: $(BUILD_DIR)
 	$(MAKE) -f userland/userland.mk TOPDIR=$(CURDIR) UBUILD=$(CURDIR)/$(BUILD_DIR)/userland RVPREFIX=$(RV_PREFIX)
 
@@ -519,6 +531,50 @@ test-m10-verilator: boot-rom $(BUILD_DIR)/flash_m3_shell.hex sim/verilator/soc_g
 		sim/models/ulpi_hs_hub_model.v sim/verilator/tb_soc_m10_usb_hs.cpp
 	./obj_dir/m10_usb_hs/Vsoc_g2_sim_top
 
+$(BUILD_DIR)/ramdisk_m11.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool $(BUILD_DIR)/ramdisk.fs $(BUILD_DIR)/rootfs_full/usr/bin/opkg contrib/opkg/options.conf contrib/opkg/sources.conf $(PORTS_DIR)/packages/lsx-0.1_riscv32.ar
+	@rm -rf $(BUILD_DIR)/rootfs_m11
+	@cp -a $(BUILD_DIR)/rootfs $(BUILD_DIR)/rootfs_m11
+	@mkdir -p $(BUILD_DIR)/rootfs_m11/etc/opkg $(BUILD_DIR)/rootfs_m11/var/cache/opkg $(BUILD_DIR)/rootfs_m11/var/lib/opkg/lists $(BUILD_DIR)/rootfs_m11/var/lib/opkg/info $(BUILD_DIR)/rootfs_m11/usr/local/bin $(BUILD_DIR)/rootfs_m11/usr/local/man/man1 $(BUILD_DIR)/rootfs_m11/tmp
+	@chmod 1777 $(BUILD_DIR)/rootfs_m11/tmp
+	: > $(BUILD_DIR)/rootfs_m11/var/lib/opkg/status
+	@chmod 0644 $(BUILD_DIR)/rootfs_m11/var/lib/opkg/status
+	cp $(BUILD_DIR)/rootfs_full/usr/bin/opkg $(BUILD_DIR)/rootfs_m11/usr/bin/opkg
+	chmod 0755 $(BUILD_DIR)/rootfs_m11/usr/bin/opkg
+	cp contrib/opkg/options.conf contrib/opkg/sources.conf $(BUILD_DIR)/rootfs_m11/etc/opkg/
+	chmod 0644 $(BUILD_DIR)/rootfs_m11/etc/opkg/options.conf $(BUILD_DIR)/rootfs_m11/etc/opkg/sources.conf
+	cp $(PORTS_DIR)/packages/lsx-0.1_riscv32.ar $(BUILD_DIR)/rootfs_m11/var/cache/opkg/lsx-0.1_riscv32.ar
+	chmod 0644 $(BUILD_DIR)/rootfs_m11/var/cache/opkg/lsx-0.1_riscv32.ar
+	@cp userland/ramdisk.manifest $(BUILD_DIR)/ramdisk_m11.manifest
+	@printf "\ndir /etc/opkg\ndir /var/cache\ndir /var/cache/opkg\ndir /var/lib\ndir /var/lib/opkg\ndir /var/lib/opkg/lists\ndir /var/lib/opkg/info\ndir /usr/local\ndir /usr/local/bin\ndir /usr/local/man\ndir /usr/local/man/man1\nfile /usr/bin/opkg\nmode 0755\nfile /etc/opkg/options.conf\nmode 0644\nfile /etc/opkg/sources.conf\nmode 0644\nfile /var/lib/opkg/status\nmode 0644\nfile /var/cache/opkg/lsx-0.1_riscv32.ar\nmode 0644\n" >> $(BUILD_DIR)/ramdisk_m11.manifest
+	rm -f $@
+	$(BUILD_DIR)/ufstool --new --size=3840 --manifest=$(BUILD_DIR)/ramdisk_m11.manifest $@ $(BUILD_DIR)/rootfs_m11
+	$(BUILD_DIR)/ufstool --check $@
+
+$(BUILD_DIR)/flash_m11_opkg.hex: kernel $(BUILD_DIR)/panoboot.ptfw $(BUILD_DIR)/mkspifs $(BUILD_DIR)/ramdisk_m11.fs tools/pack_fw.py
+	$(RV_PREFIX)strip -s -o $(BUILD_DIR)/vmunix.strip $(BUILD_DIR)/vmunix.elf
+	@printf "timeout=0\nautoboot=1\nboot_source=spifs\nkernel=/boot/vmunix\nramdisk=/boot/ramdisk.fs\nbootargs=console=uart0 root=md0\nnet_mode=static\nip=192.0.2.20\n" > $(BUILD_DIR)/m11_opkg_boot.cfg
+	./$(BUILD_DIR)/mkspifs -o $(BUILD_DIR)/m11_opkg_spifs.bin \
+		--add /boot/boot.cfg=$(BUILD_DIR)/m11_opkg_boot.cfg \
+		--add /boot/vmunix=$(BUILD_DIR)/vmunix.strip \
+		--add /boot/ramdisk.fs=$(BUILD_DIR)/ramdisk_m11.fs
+	$(PYTHON) tools/pack_fw.py $(BUILD_DIR)/panoboot.bin -o $(BUILD_DIR)/panoboot_m11_sim.ptfw \
+		--load-addr 0x40000000 --entry-addr 0x40000000 --g2 --max-slot 0x40000 \
+		--flash-hex $(BUILD_DIR)/flash_m11_opkg.hex --spifs-bin $(BUILD_DIR)/m11_opkg_spifs.bin
+
+test-m11-verilator: boot-rom $(BUILD_DIR)/flash_m11_opkg.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m11_opkg.cpp
+	@mkdir -p obj_dir/m11_opkg
+	$(VERILATOR) --cc --exe --build -j 4 -CFLAGS "-O2" -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/boot.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_m11_opkg.hex"' \
+		$(HAZARD3_INC) --top-module soc_g2_sim_top -Mdir obj_dir/m11_opkg \
+		sim/verilator/soc_g2_sim_top.v $(SOC_SRCS) $(DDR2_SRCS) \
+		sim/models/ddr2_model.v sim/models/m25p80_model.v \
+		sim/verilator/tb_soc_m11_opkg.cpp
+	./obj_dir/m11_opkg/Vsoc_g2_sim_top
+
 $(BUILD_DIR)/m3_smoke_ramdisk.fs: $(BUILD_DIR) $(BUILD_DIR)/ufstool
 	$(BUILD_DIR)/ufstool --new --size=256 $@
 
@@ -575,7 +631,7 @@ soc-g2-bit: soc-g2-synth
 	@ls -lh $(BUILD_DIR)/panovnc_g2_top.bit $(BUILD_DIR)/gateware_g2.bin $(BUILD_DIR)/panovnc_g2_top_jtag.bit
 	@grep -E "Timing errors:|0 errors" $(BUILD_DIR)/panovnc_g2_top.twr | head -n 5 || true
 
-.PHONY: x11 test-m8-host test-m9-host test-m9-verilator test-m10-ulpi test-m10-verilator
+.PHONY: x11 test-m8-host test-m9-host test-m9-verilator test-m10-ulpi test-m10-verilator test-m11-verilator
 x11: $(BUILD_DIR)
 	$(MAKE) -C $(CURDIR) -f x11/x11.mk TOPDIR=$(CURDIR) ROOTFS_FULL=$(CURDIR)/$(BUILD_DIR)/rootfs_full XBUILD=$(CURDIR)/$(BUILD_DIR)/x11 RVPREFIX=$(RV_PREFIX) x11-rv32
 

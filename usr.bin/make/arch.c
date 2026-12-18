@@ -94,7 +94,9 @@ static char sccsid[] = "@(#)arch.c	8.3 (Berkeley) 4/28/95";
 #include    <sys/param.h>
 #include    <ctype.h>
 #include    <ar.h>
+#ifndef __linux__
 #include    <ranlib.h>
+#endif
 #include    <stdio.h>
 #include    <stdlib.h>
 #include    "make.h"

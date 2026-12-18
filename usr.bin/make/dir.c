@@ -1052,13 +1052,12 @@ Dir_AddDir (path, name)
 	    p->refCount = 1;
 	    Hash_InitTable (&p->files, -1);
 	    
-	    /*
-	     * Skip the first two entries -- these will *always* be . and ..
-	     */
-	    (void)readdir(d);
-	    (void)readdir(d);
-	    
 	    while ((dp = readdir (d)) != (struct dirent *) NULL) {
+		if (dp->d_name[0] == '.' &&
+		    (dp->d_name[1] == '\0' ||
+		     (dp->d_name[1] == '.' && dp->d_name[2] == '\0'))) {
+		    continue;
+		}
 #ifdef sun
 		/*
 		 * The sun directory library doesn't check for a 0 inode
