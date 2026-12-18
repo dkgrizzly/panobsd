@@ -64,9 +64,10 @@
 #include <nfs/nfsm_subs.h>
 #include <nfs/nfsdiskless.h>
 #include <nfs/nqnfs.h>
-#ifdef __riscv__
+#ifdef __riscv
 #include <machine/bootinfo.h>
 #include <machine/nfs_boot.h>
+extern int ffs_mountroot __P((void));
 #endif
 
 struct nfsstats nfsstats;
@@ -271,7 +272,7 @@ nfs_mountroot()
 
     spl0();
 
-#ifdef __riscv__
+#ifdef __riscv
     if (!nfs_diskless_valid) {
         error = nfs_boot_init_net(nd);
         if (error)
@@ -342,7 +343,7 @@ nfs_mountroot()
         }
     }
 
-#ifdef __riscv__
+#ifdef __riscv
     if (!nfs_diskless_valid) {
         error = nfs_boot_getfh(nd, p);
         if (error)
@@ -401,7 +402,7 @@ nfs_mountroot()
         (l >>  8) & 0xff, (l >>  0) & 0xff,nd->root_hostnam);
     printf("NFS ROOT: %s\n",buf);
     error = nfs_mountdiskless(buf, "/",
-#ifdef __riscv__
+#ifdef __riscv
         nfs_boot_is_rdonly() ? MNT_RDONLY : 0,
 #else
         MNT_RDONLY,
@@ -439,11 +440,12 @@ nfs_mountroot()
     return (0);
 
 fail_fallback:
-#ifdef __riscv__
+#ifdef __riscv
     if (bootinfo_valid && bootinfo.ramdisk_size > 0) {
         printf("nfs_mountroot failed (%d), falling back to md0a\n", error);
         return (ffs_mountroot());
     }
+    printf("nfs_mountroot failed (%d)\n", error);
 #endif
     return (error);
 }
@@ -472,7 +474,7 @@ nfs_mountdiskless(path, which, mountflag, sin, args, p, vpp, mpp)
         return (error);
     }
     mp->mnt_flag = mountflag;
-    MGET(m, MT_SONAME, M_WAITOK);
+    MGET(m, M_WAIT, MT_SONAME);
     bcopy((caddr_t)sin, mtod(m, caddr_t), sin->sin_len);
     m->m_len = sin->sin_len;
     error = mountnfs(args, mp, m, which, path, vpp);

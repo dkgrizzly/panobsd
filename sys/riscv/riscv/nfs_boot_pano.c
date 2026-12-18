@@ -748,8 +748,10 @@ retry_ver:
         nfs_vers = NFS_VER2;
         goto retry_ver;
     }
-    if (error != 0)
+    if (error != 0) {
+        printf("nfs_mountroot: pmap MNT v%d err=%d\n", mnt_vers, error);
         return error;
+    }
 
     if (nfs_boot_pmap_getport(p, g_nfs_boot_cfg.server_ip_nbo,
                               RPCPROG_NFS, (u_int32_t)nfs_vers, &nfs_port) != 0)
@@ -765,10 +767,16 @@ retry_ver:
         nfs_vers = NFS_VER2;
         goto retry_ver;
     }
-    if (error != 0)
+    if (error != 0) {
+        printf("nfs_mountroot: MOUNT v%d rpc err=%d stat=%d\n",
+               mnt_vers, error, accept_stat);
         return error;
-    if (accept_stat != 0)
+    }
+    if (accept_stat != 0) {
+        printf("nfs_mountroot: MOUNT v%d rpc err=%d stat=%d\n",
+               mnt_vers, error, accept_stat);
         return EPROGMISMATCH;
+    }
 
     if (nfs_mnt_parse_reply(body, body_words, mnt_vers,
                             nd->root_fh, &fhsize, &mnt_stat) != 0) {
