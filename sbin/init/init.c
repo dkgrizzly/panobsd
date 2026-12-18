@@ -45,6 +45,7 @@ static char sccsid[] = "@(#)init.c	8.2 (Berkeley) 4/28/95";
 #endif /* not lint */
 
 #include <sys/param.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
 
@@ -272,6 +273,46 @@ main(argc, argv)
 	close(0);
 	close(1);
 	close(2);
+
+	/*
+	 * On diskless NFS roots staged without root privileges, /dev may be
+	 * empty on first boot. If /dev/console is missing and /dev/MAKEDEV is
+	 * present, try to create /dev/null and run /dev/MAKEDEV /dev.
+	 */
+	if (access(_PATH_CONSOLE, F_OK) != 0 &&
+	    access("/dev/MAKEDEV", X_OK) == 0) {
+		if (mknod("/dev/null", S_IFCHR | 0666, makedev(2, 2)) == 0 ||
+		    errno == EEXIST) {
+			pid_t mpid = fork();
+			if (mpid == 0) {
+				sigset_t child_mask;
+				int nfd;
+				char *margv[4];
+
+				sigemptyset(&child_mask);
+				sigprocmask(SIG_SETMASK, &child_mask, (sigset_t *)0);
+				nfd = open("/dev/null", O_RDWR);
+				if (nfd >= 0) {
+					if (nfd != 0)
+						dup2(nfd, 0);
+					dup2(0, 1);
+					dup2(0, 2);
+					if (nfd > 2)
+						close(nfd);
+				}
+				margv[0] = "sh";
+				margv[1] = "/dev/MAKEDEV";
+				margv[2] = "/dev";
+				margv[3] = NULL;
+				execv(_PATH_BSHELL, margv);
+				_exit(127);
+			} else if (mpid > 0) {
+				int mstatus;
+				while (waitpid(mpid, &mstatus, 0) < 0 && errno == EINTR)
+					;
+			}
+		}
+	}
 
 	/*
 	 * Start the state machine.

@@ -1155,6 +1155,64 @@ def build_opkg() -> None:
     print(f"Built /usr/bin/opkg ({len(objs)} objs, {out_bin.stat().st_size // 1024} KB)")
 
 
+def generate_makedev(dev_lines: List[str], out_path: Path) -> None:
+    nodes: List[Tuple[str, str, str, str, str]] = []
+    cur_kind = ""
+    cur_name = ""
+    cur_attrs: Dict[str, str] = {}
+
+    def flush_node() -> None:
+        if cur_kind and cur_name:
+            dtype = "b" if cur_kind == "bdev" else "c"
+            nodes.append((
+                cur_name,
+                dtype,
+                cur_attrs.get("major", "0"),
+                cur_attrs.get("minor", "0"),
+                cur_attrs.get("mode", "0644"),
+            ))
+
+    for raw in dev_lines:
+        st = raw.strip()
+        if not st:
+            continue
+        parts = st.split(None, 1)
+        kw = parts[0]
+        val = parts[1] if len(parts) > 1 else ""
+        if kw in ("bdev", "cdev"):
+            flush_node()
+            cur_kind = kw
+            cur_name = val[5:] if val.startswith("/dev/") else val.lstrip("/")
+            cur_attrs = {}
+        elif kw in ("mode", "major", "minor"):
+            cur_attrs[kw] = val
+    flush_node()
+
+    script_lines = [
+        "#!/bin/sh",
+        "# SPDX-License-Identifier: GPL-3.0-or-later",
+        "# Auto-generated PanoBSD /dev/MAKEDEV (POSIX sh; works on PanoBSD and Linux NFS servers)",
+        'PATH="/sbin:/bin:/usr/sbin:/usr/bin:$PATH"',
+        "export PATH",
+        'DEVDIR="${1:-.}"',
+        'cd "$DEVDIR" || exit 1',
+        "mkdev() {",
+        '    if [ ! -c "$1" ] && [ ! -b "$1" ]; then',
+        '        rm -f "$1"',
+        '        mknod "$1" "$2" "$3" "$4" || return 1',
+        "    fi",
+        '    chmod "$5" "$1"',
+        "}",
+    ]
+    for name, dtype, major, minor, mode in nodes:
+        script_lines.append(f"mkdev {name} {dtype} {major} {minor} {mode}")
+    script_lines.append("")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(script_lines))
+    os.chmod(out_path, 0o755)
+
+
 def generate_manifest(out_manifest: Path) -> None:
     dev_lines: List[str] = []
     for line in (ROOT / "userland" / "ramdisk.manifest").read_text().splitlines():
@@ -1163,6 +1221,8 @@ def generate_manifest(out_manifest: Path) -> None:
             dev_lines.append(line)
         elif dev_lines and (st.startswith("mode ") or st.startswith("major ") or st.startswith("minor ")):
             dev_lines.append(line)
+
+    generate_makedev(dev_lines, ROOTFS_FULL / "dev" / "MAKEDEV")
 
     lines: List[str] = [
         "# Auto-generated full userland FFS manifest",
