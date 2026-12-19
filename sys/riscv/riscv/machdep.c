@@ -112,7 +112,6 @@ mach_init(unsigned bootinfo_phys, unsigned magic)
     extern char _end[];
     vm_offset_t v;
     vm_offset_t max_phys_end;
-    vm_offset_t msgbuf_pa;
     struct panobsd_bootinfo *bi;
     int i;
 
@@ -143,12 +142,21 @@ mach_init(unsigned bootinfo_phys, unsigned magic)
     }
 
     max_phys_end = riscv_trunc_page(max_phys_end);
-    msgbuf_pa = max_phys_end - riscv_round_page(sizeof(struct msgbuf));
-    max_phys_end = msgbuf_pa;
 
-    msgbufp = (struct msgbuf *)PHYS_TO_KSEG0(msgbuf_pa);
-    msgbufp->msg_magic = 0;
+    msgbufp = (struct msgbuf *)PHYS_TO_KSEG1(PANOBSD_MSGBUF_ADDR);
+    bzero((caddr_t)msgbufp, sizeof(struct msgbuf));
+    msgbufp->msg_magic = MSG_MAGIC;
     msgbufmapped = 1;
+    {
+        volatile struct panobsd_warmboot *wb =
+            (volatile struct panobsd_warmboot *)PHYS_TO_KSEG1(PANOBSD_WARMBOOT_ADDR);
+        wb->magic = 0;
+        wb->flags = 0;
+        wb->howto = 0;
+        wb->uptime_sec = 0;
+        wb->msgbuf_phys = PANOBSD_MSGBUF_ADDR;
+        wb->panic_msg[0] = '\0';
+    }
 
     physmem = btoc(max_phys_end - DRAM_PHYS_BASE);
     maxmem = physmem;
@@ -388,6 +396,24 @@ boot(int howto)
                 while ((u_int32_t)(PANO_TIME_US_LO - t0) < 1000000u)
                     ;
             }
+        }
+        {
+            volatile struct panobsd_warmboot *wb =
+                (volatile struct panobsd_warmboot *)PHYS_TO_KSEG1(PANOBSD_WARMBOOT_ADDR);
+            int idx;
+
+            wb->flags = panicstr ? PANOBSD_WARM_F_PANIC : PANOBSD_WARM_F_REBOOT;
+            wb->howto = (u_int32_t)howto;
+            wb->uptime_sec = (u_int32_t)mono_time.tv_sec;
+            wb->msgbuf_phys = PANOBSD_MSGBUF_ADDR;
+            if (panicstr) {
+                for (idx = 0; idx < (int)sizeof(wb->panic_msg) - 1 && panicstr[idx] != '\0'; idx++)
+                    wb->panic_msg[idx] = panicstr[idx];
+                wb->panic_msg[idx] = '\0';
+            } else {
+                wb->panic_msg[0] = '\0';
+            }
+            wb->magic = PANOBSD_WARMBOOT_MAGIC;
         }
         printf("rebooting...\n");
         PANO_SOFT_RESET = PANO_SOFT_RESET_MAGIC;

@@ -20,6 +20,11 @@
 #define PANOBSD_BOOTINFO_MAGIC   0x50425344u
 #define PANOBSD_BOOTINFO_VERSION 1u
 #define PANOBSD_BOOTINFO_ADDR    0x46FF0000u
+#define PANOBSD_MSGBUF_ADDR      0x46FF1000u
+#define PANOBSD_WARMBOOT_ADDR    0x46FF2000u
+#define PANOBSD_WARMBOOT_MAGIC   0x50425742u
+#define PANOBSD_WARM_F_PANIC     0x00000001u
+#define PANOBSD_WARM_F_REBOOT    0x00000002u
 #define PANOBOOT_LOAD_ADDR       0x46E00000u
 
 struct panobsd_bootinfo {
@@ -56,6 +61,15 @@ struct panobsd_bootinfo {
     char      bootargs[192];
     u_int32_t crc32;
 } __attribute__((packed));
+
+struct panobsd_warmboot {
+    u_int32_t magic;
+    u_int32_t flags;
+    u_int32_t howto;
+    u_int32_t uptime_sec;
+    u_int32_t msgbuf_phys;
+    char      panic_msg[192];
+};
 
 #ifdef KERNEL
 extern struct panobsd_bootinfo bootinfo;

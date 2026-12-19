@@ -110,6 +110,12 @@ panic(fmt, va_alist)
     else
         panicstr = fmt;
 
+#ifdef __riscv
+    {
+        extern void fbcon_force_text __P((void));
+        fbcon_force_text();
+    }
+#endif
     va_start(ap, fmt);
     printf("panic: %r\n", fmt, ap);
     va_end(ap);

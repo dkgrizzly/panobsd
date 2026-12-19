@@ -28,6 +28,67 @@ static uint32_t      *g_cap_len  = NULL;
 static int            g_pending_boot   = 0;
 static char           g_pending_src[16];
 static int            g_pending_reboot = 0;
+static char           g_dmesg_tmp[PANOBSD_MSGBUF_BSIZE + 1u];
+
+static uint32_t extract_warm_msgbuf(char *out, uint32_t cap)
+{
+    const volatile panobsd_msgbuf_raw_t *mb =
+        (const volatile panobsd_msgbuf_raw_t *)(uintptr_t)PANOBSD_MSGBUF_UNCACHED;
+    if (!out || cap == 0u)
+        return 0u;
+    if (mb->msg_magic != PANOBSD_MSGBUF_MAGIC || mb->msg_bufx >= PANOBSD_MSGBUF_BSIZE)
+        return 0u;
+
+    uint32_t out_n = 0u;
+    uint32_t wr = mb->msg_bufx;
+    for (uint32_t i = 0u; i < PANOBSD_MSGBUF_BSIZE && (out_n + 1u) < cap; i++) {
+        uint32_t idx = (wr + i) % PANOBSD_MSGBUF_BSIZE;
+        char c = mb->msg_bufc[idx];
+        if (c == '\n' || c == '\t' || (c >= 0x20 && c <= 0x7E))
+            out[out_n++] = c;
+    }
+    out[out_n] = '\0';
+    return out_n;
+}
+
+static void dump_warm_dmesg(uint32_t max_bytes)
+{
+    const volatile panobsd_warmboot_t *wb =
+        (const volatile panobsd_warmboot_t *)(uintptr_t)PANOBSD_WARMBOOT_UNCACHED;
+    if (wb->magic == PANOBSD_WARMBOOT_MAGIC) {
+        char pmsg[192];
+        uint32_t i = 0u;
+        for (; i < sizeof(pmsg) - 1u && wb->panic_msg[i] != '\0'; i++)
+            pmsg[i] = wb->panic_msg[i];
+        pmsg[i] = '\0';
+        if (wb->flags & PANOBSD_WARM_F_PANIC)
+            panoboot_printf("Warm reset: PANIC (uptime %us) %s\n",
+                            (unsigned)wb->uptime_sec, pmsg);
+        else
+            panoboot_printf("Warm reset: reboot (uptime %us howto=0x%x)\n",
+                            (unsigned)wb->uptime_sec, (unsigned)wb->howto);
+    }
+
+    uint32_t n = extract_warm_msgbuf(g_dmesg_tmp, sizeof(g_dmesg_tmp));
+    if (n == 0u) {
+        panoboot_puts("(no kernel dmesg in RAM)\n");
+        return;
+    }
+
+    uint32_t start = 0u;
+    if (max_bytes > 0u && n > max_bytes) {
+        start = n - max_bytes;
+        while (start < n && g_dmesg_tmp[start] != '\n')
+            start++;
+        if (start < n && g_dmesg_tmp[start] == '\n')
+            start++;
+        if (start >= n)
+            start = n - max_bytes;
+    }
+    panoboot_puts(g_dmesg_tmp + start);
+    if (n > start && g_dmesg_tmp[n - 1u] != '\n')
+        panoboot_putc('\n');
+}
 
 static void uart_putc_hw(char c)
 {
@@ -463,10 +524,24 @@ void panoboot_run_cmd(const char *line_in)
 
     if (strcmp(argv[0], "help") == 0 || strcmp(argv[0], "?") == 0) {
         panoboot_puts(
-            "Commands: help info ls [dir] cat <file> rm <file> format\n"
+            "Commands: help info dmesg [all|clear] ls [dir] cat <file> rm <file> format\n"
             "          usb [rescan|ls [dir]|cat <file>]\n"
             "          set [k v] save net [dhcp|static ip mask gw] tftp <ip[:port]> <file> [spifs_dst]\n"
             "          boot [spifs|tftp|usb] reboot\n");
+    } else if (strcmp(argv[0], "dmesg") == 0) {
+        if (argc >= 2 && strcmp(argv[1], "clear") == 0) {
+            volatile panobsd_warmboot_t *wb =
+                (volatile panobsd_warmboot_t *)(uintptr_t)PANOBSD_WARMBOOT_UNCACHED;
+            volatile panobsd_msgbuf_raw_t *mb =
+                (volatile panobsd_msgbuf_raw_t *)(uintptr_t)PANOBSD_MSGBUF_UNCACHED;
+            wb->magic = 0u;
+            mb->msg_magic = 0u;
+            panoboot_puts("dmesg cleared\n");
+        } else if (argc >= 2 && strcmp(argv[1], "all") == 0) {
+            dump_warm_dmesg(0u);
+        } else {
+            dump_warm_dmesg(g_cap_buf ? 860u : 1400u);
+        }
     } else if (strcmp(argv[0], "info") == 0) {
         char sip[20], smask[20], sgw[20], stftp[20];
         uint32_t used = 0u, tot = 0u, bsz = 0u;
@@ -610,9 +685,16 @@ void panoboot_main(void)
     panoboot_printf("SPIFS mount=%d rdid=%06x\n", frc, (unsigned)spi_flash_rdid());
     load_config_from_spifs();
 
+    const volatile panobsd_warmboot_t *wb =
+        (const volatile panobsd_warmboot_t *)(uintptr_t)PANOBSD_WARMBOOT_UNCACHED;
+    const volatile panobsd_msgbuf_raw_t *mb =
+        (const volatile panobsd_msgbuf_raw_t *)(uintptr_t)PANOBSD_MSGBUF_UNCACHED;
+    int has_warm_log = (wb->magic == PANOBSD_WARMBOOT_MAGIC || mb->msg_magic == PANOBSD_MSGBUF_MAGIC);
+    int warm_panic = (wb->magic == PANOBSD_WARMBOOT_MAGIC && (wb->flags & PANOBSD_WARM_F_PANIC) != 0u);
+
     // Skip blocking 2.5s PHY wait and USB init when immediate SPIFS autoboot is requested (fast sim boot)
     int nfs_root = bootargs_has_nfs_root(g_cfg.bootargs);
-    int fast_autoboot = (!nfs_root && g_cfg.autoboot && g_cfg.timeout == 0u && strcmp(g_cfg.boot_source, "spifs") == 0);
+    int fast_autoboot = (!warm_panic && !nfs_root && g_cfg.autoboot && g_cfg.timeout == 0u && strcmp(g_cfg.boot_source, "spifs") == 0);
     int wait_ms = fast_autoboot ? 0 : 2500;
     if (!fast_autoboot) {
         usb_kbd_init();
@@ -622,7 +704,15 @@ void panoboot_main(void)
     net_boot_init(g_mac, &g_cfg, wait_ms);
     net_boot_set_con_cb(net_con_handler, net_con_post_handler);
 
-    if (g_cfg.autoboot) {
+    if (has_warm_log) {
+        panoboot_puts("--- Warm reset dmesg ---\n");
+        dump_warm_dmesg(1100u);
+        panoboot_puts("--- End warm reset dmesg ('dmesg all' for full log) ---\n");
+    }
+
+    if (warm_panic) {
+        panoboot_puts("Autoboot paused after kernel panic (type 'boot' to restart).\n");
+    } else if (g_cfg.autoboot) {
         if (g_cfg.timeout == 0u) {
             (void)execute_boot(NULL, 0u, 0u);
         } else {

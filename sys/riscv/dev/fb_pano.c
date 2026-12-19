@@ -1025,6 +1025,18 @@ fb_set_kdmode(int mode)
 }
 
 void
+fbcon_force_text(void)
+{
+    if (!fb_attached)
+        return;
+    if (fb_kd_mode != KD_TEXT) {
+        fb_cur_enabled = 0;
+        PANO_CUR_CTRL = 0u;
+        (void)fb_set_kdmode(KD_TEXT);
+    }
+}
+
+void
 fb_pano_cursor_move(int16_t x, int16_t y)
 {
     if (!fb_attached)

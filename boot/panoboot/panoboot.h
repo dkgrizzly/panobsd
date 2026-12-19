@@ -8,9 +8,18 @@
 #include <stdarg.h>
 #include <stddef.h>
 
-#define PANOBSD_BOOTINFO_MAGIC   0x50425344u // "PBSD"
-#define PANOBSD_BOOTINFO_VERSION 1u
-#define PANOBSD_BOOTINFO_ADDR    0x46FF0000u
+#define PANOBSD_BOOTINFO_MAGIC    0x50425344u // "PBSD"
+#define PANOBSD_BOOTINFO_VERSION  1u
+#define PANOBSD_BOOTINFO_ADDR     0x46FF0000u
+#define PANOBSD_MSGBUF_ADDR       0x46FF1000u
+#define PANOBSD_MSGBUF_UNCACHED   0x66FF1000u
+#define PANOBSD_MSGBUF_MAGIC      0x063061u
+#define PANOBSD_MSGBUF_BSIZE      (4096u - 12u)
+#define PANOBSD_WARMBOOT_ADDR     0x46FF2000u
+#define PANOBSD_WARMBOOT_UNCACHED 0x66FF2000u
+#define PANOBSD_WARMBOOT_MAGIC    0x50425742u // "PBWB"
+#define PANOBSD_WARM_F_PANIC      0x00000001u
+#define PANOBSD_WARM_F_REBOOT     0x00000002u
 
 // Fixed physical DDR2 layout during Stage-2 panoboot (G2 Rev B, 128 MB)
 #define PANOBOOT_KERNEL_BASE      0x40000000u
@@ -60,6 +69,22 @@ typedef struct __attribute__((packed)) {
     char     bootargs[192];
     uint32_t crc32;
 } panobsd_bootinfo_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t msg_magic;
+    uint32_t msg_bufx;
+    uint32_t msg_bufr;
+    char     msg_bufc[PANOBSD_MSGBUF_BSIZE];
+} panobsd_msgbuf_raw_t;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t flags;
+    uint32_t howto;
+    uint32_t uptime_sec;
+    uint32_t msgbuf_phys;
+    char     panic_msg[192];
+} panobsd_warmboot_t;
 
 typedef struct {
     uint32_t timeout;
