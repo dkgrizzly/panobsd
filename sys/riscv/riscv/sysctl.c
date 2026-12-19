@@ -65,6 +65,17 @@ extern dev_t cn_dev;
 extern int uart_cnt;
 
 /*
+ * Names for intrcnt data (order must match struct intrcnt in cpu.h).
+ */
+static char intrnames[] =
+    "clock\0"
+    "softclock\0"
+    "softnet\0"
+    "uart\0"
+    "audio\0"
+    "ether\0";
+
+/*
  * List of kernel symbols exported to libkvm via CPU_NLIST sysctl.
  */
 static const struct {
@@ -88,12 +99,16 @@ static const struct {
     { "_dk_wpms",       &dk_wpms      },
     { "_dk_xfer",       &dk_xfer      },
     { "_dmmax",         &dmmax        },
+    { "_eintrcnt",      (const char *)&intrcnt + sizeof(intrcnt) },
+    { "_eintrnames",    intrnames + sizeof(intrnames)            },
     { "_filehead",      &filehead     },
     { "_fscale",        &fscale       },
     { "_hz",            &hz           },
     { "_icmpstat",      &icmpstat     },
     { "_ifnet",         &ifnet        },
     { "_igmpstat",      &igmpstat     },
+    { "_intrcnt",       &intrcnt      },
+    { "_intrnames",     intrnames     },
     { "_ip_mrtproto",   &ip_mrtproto  },
     { "_ipstat",        &ipstat       },
     { "_kmemstats",     &kmemstats    },

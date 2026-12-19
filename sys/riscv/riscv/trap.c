@@ -48,6 +48,7 @@
 
 volatile int cur_cpl = IPL_HIGH;
 volatile int softirq_pend = 0;
+struct intrcnt intrcnt;
 
 extern u_int tlbpid_gen;
 extern int   cpu_switch_resume __P((struct pcb *, unsigned, unsigned, void *, unsigned));
@@ -119,6 +120,7 @@ dispatch_softirqs(void)
             cur_cpl = IPL_SOFTNET;
             apply_hw_ipl(cur_cpl);
             irq_enable();
+            intrcnt.softnet++;
 #ifdef INET
             if (netisr & (1 << NETISR_ARP)) {
                 netisr &= ~(1 << NETISR_ARP);
@@ -141,6 +143,7 @@ dispatch_softirqs(void)
             apply_hw_ipl(cur_cpl);
             irq_enable();
             cnt.v_soft++;
+            intrcnt.softclock++;
             softclock();
             irq_save_disable();
             cur_cpl = orig_cpl;
@@ -718,6 +721,7 @@ handle_timer_irq(int *tf, int from_user)
     write_mtimecmp64(next);
 
     cnt.v_intr++;
+    intrcnt.clock++;
     cf.pc = (unsigned)tf[TF_PC];
     cf.sr = (unsigned)tf[TF_MSTATUS];
     cf.cpl = from_user ? IPL_NONE : cur_cpl;
@@ -730,12 +734,18 @@ handle_ext_irq(void)
     unsigned pending = PANO_IRQ_PENDING & PANO_IRQ_ENABLE;
     cnt.v_intr++;
 
-    if (pending & PANO_IRQ_AUD)
+    if (pending & PANO_IRQ_AUD) {
+        intrcnt.audio++;
         audio_pano_intr(0);
-    if (pending & PANO_IRQ_UART_RX)
+    }
+    if (pending & PANO_IRQ_UART_RX) {
+        intrcnt.uart++;
         uart_pano_intr(0);
-    if (pending & PANO_IRQ_ETH)
+    }
+    if (pending & PANO_IRQ_ETH) {
+        intrcnt.ether++;
         if_pano_intr(0);
+    }
 }
 
 void

@@ -168,8 +168,9 @@ jcl(argv)
 	 */
 	if (in.dbsz > INT_MAX || out.dbsz > INT_MAX)
 		errx(1, "buffer sizes cannot be greater than %d", INT_MAX);
-	if (in.offset > INT_MAX / in.dbsz || out.offset > INT_MAX / out.dbsz)
-		errx(1, "seek offsets cannot be larger than %d", INT_MAX);
+	if ((off_t)in.offset > QUAD_MAX / (off_t)in.dbsz ||
+	    (off_t)out.offset > QUAD_MAX / (off_t)out.dbsz)
+		errx(1, "seek offset too large");
 }
 
 static int

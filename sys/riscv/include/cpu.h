@@ -62,6 +62,16 @@ extern int want_resched;
 }
 
 #ifdef KERNEL
+struct intrcnt {
+    u_long clock;
+    u_long softclock;
+    u_long softnet;
+    u_long uart;
+    u_long audio;
+    u_long ether;
+};
+extern struct intrcnt intrcnt;
+
 #define setsoftclock()          do { softirq_pend |= (1 << IPL_SOFTCLOCK); } while (0)
 #define setsoftnet()            do { softirq_pend |= (1 << IPL_SOFTNET); } while (0)
 

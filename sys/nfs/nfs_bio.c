@@ -197,7 +197,7 @@ nfs_bioread(vp, uio, ioflag, cred)
          */
         if (nfs_numasync > 0 && nmp->nm_readahead > 0) {
             for (nra = 0; nra < nmp->nm_readahead &&
-            (lbn + 1 + nra) * biosize < np->n_size; nra++) {
+            ((u_quad_t)(lbn + 1 + nra) * (u_quad_t)biosize) < np->n_size; nra++) {
             rabn = (lbn + 1 + nra) * (biosize / DEV_BSIZE);
             if (!incore(vp, rabn)) {
                 rabp = nfs_getcacheblk(vp, rabn, biosize, p);
@@ -242,9 +242,13 @@ again:
             }
         }
         n = min((unsigned)(biosize - on), uio->uio_resid);
-        diff = np->n_size - uio->uio_offset;
-        if (diff < n)
-            n = diff;
+        if ((u_quad_t)uio->uio_offset >= np->n_size) {
+            n = 0;
+        } else {
+            u_quad_t rem = np->n_size - (u_quad_t)uio->uio_offset;
+            if (rem < (u_quad_t)n)
+                n = (int)rem;
+        }
         if (not_readin && n > 0) {
             if (on < bp->b_validoff || (on + n) > bp->b_validend) {
                 if (!got_buf) {
@@ -793,15 +797,19 @@ nfs_doio(bp, cr, p)
              * the server yet.
              * Just zero fill the rest of the valid area.
              */
-            diff = bp->b_bcount - uiop->uio_resid;
-            len = np->n_size - (((u_quad_t)bp->b_blkno) * DEV_BSIZE
-                + diff);
-            if (len > 0) {
-                len = min(len, uiop->uio_resid);
-                bzero((char *)bp->b_data + diff, len);
-                bp->b_validend = diff + len;
-            } else
-                bp->b_validend = diff;
+            {
+                u_quad_t pos;
+
+                diff = bp->b_bcount - uiop->uio_resid;
+                pos = ((u_quad_t)bp->b_blkno) * DEV_BSIZE + (u_quad_t)diff;
+                if (np->n_size > pos) {
+                    u_quad_t rem = np->n_size - pos;
+                    len = (rem < (u_quad_t)uiop->uio_resid) ? (int)rem : uiop->uio_resid;
+                    bzero((char *)bp->b_data + diff, len);
+                    bp->b_validend = diff + len;
+                } else
+                    bp->b_validend = diff;
+            }
             } else
             bp->b_validend = bp->b_bcount;
         }

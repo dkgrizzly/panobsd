@@ -805,9 +805,9 @@ retry_ver:
     nd->root_args.flags        = NFSMNT_RESVPORT | NFSMNT_RSIZE | NFSMNT_WSIZE |
                                  NFSMNT_READDIRSIZE |
                                  ((nfs_vers == NFS_VER3) ? NFSMNT_NFSV3 : 0);
-    nd->root_args.wsize        = 4096;
-    nd->root_args.rsize        = 4096;
-    nd->root_args.readdirsize  = 4096;
+    nd->root_args.wsize        = NFS_WSIZE;
+    nd->root_args.rsize        = NFS_RSIZE;
+    nd->root_args.readdirsize  = NFS_READDIRSIZE;
     nd->root_args.timeo        = 10;
     nd->root_args.retrans      = NFS_RETRANS;
     nd->root_args.maxgrouplist = NFS_MAXGRPS;
