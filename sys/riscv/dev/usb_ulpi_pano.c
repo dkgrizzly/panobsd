@@ -701,6 +701,30 @@ ums_enqueue_event(const struct ums_event *ev)
     ums_buttons = ev->buttons;
     fb_pano_cursor_move(ums_x, ums_y);
 
+    if (ums_head != ums_tail) {
+        u_int32_t last = (ums_head + HID_RING_CAP - 1u) % HID_RING_CAP;
+        struct ums_event *prev = &ums_ring[last];
+        if (prev->buttons == ev->buttons && prev->dz == 0 && ev->dz == 0 &&
+            (prev->flags & UMS_FLAG_ABS) == (ev->flags & UMS_FLAG_ABS)) {
+            if (ev->flags & UMS_FLAG_ABS) {
+                prev->dx = ev->dx;
+                prev->dy = ev->dy;
+            } else {
+                int32_t sdx = (int32_t)prev->dx + (int32_t)ev->dx;
+                int32_t sdy = (int32_t)prev->dy + (int32_t)ev->dy;
+                if (sdx > 32767) sdx = 32767;
+                if (sdx < -32767) sdx = -32767;
+                if (sdy > 32767) sdy = 32767;
+                if (sdy < -32767) sdy = -32767;
+                prev->dx = (int16_t)sdx;
+                prev->dy = (int16_t)sdy;
+            }
+            wakeup((caddr_t)&ums_ring);
+            selwakeup(&ums_sel);
+            return;
+        }
+    }
+
     next = (ums_head + 1u) % HID_RING_CAP;
     if (next == ums_tail)
         ums_tail = (ums_tail + 1u) % HID_RING_CAP;

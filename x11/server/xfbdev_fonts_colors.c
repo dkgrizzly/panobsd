@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <X11/Xatom.h>
 #include "xfbdev_internal.h"
 #include "../fonts/xfs_proto.h"
 
@@ -38,6 +39,17 @@ static XFontObj *g_default_fixed = NULL;
 static SCursor   g_cursors[MAX_CURSORS];
 uint32_t         g_cmap[256];
 static uint8_t   g_cmap_rw[256];
+static uint8_t   g_cmap_lut_val[32768];
+static uint16_t  g_cmap_lut_gen[32768];
+static uint16_t  g_cmap_gen = 1;
+
+static void cmap_lut_invalidate(void)
+{
+	if (++g_cmap_gen == 0u) {
+		memset(g_cmap_lut_gen, 0, sizeof(g_cmap_lut_gen));
+		g_cmap_gen = 1u;
+	}
+}
 
 static uint16_t fc_rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static uint32_t fc_rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
@@ -174,6 +186,18 @@ void xfbdev_handle_open_font(int ci, const uint8_t *req, size_t len)
 	name[nlen] = '\0';
 
 	obj = open_font_along_path(name);
+	if (!obj && name[0] == '-') {
+		const char *fb = "8x16";
+		if (strstr(name, "-bold-"))
+			fb = "9x15";
+		else if (strstr(name, "--10-") || strstr(name, "--11-") ||
+		    strstr(name, "--12-") || strstr(name, "--13-") ||
+		    strstr(name, "-100-") || strstr(name, "-110-") || strstr(name, "-120-"))
+			fb = "6x13";
+		obj = open_font_along_path(fb);
+		if (obj)
+			snprintf(obj->xlfd, sizeof(obj->xlfd), "%s", name);
+	}
 	if (!obj)
 		obj = xfont_create_builtin_fixed(name);
 
@@ -230,7 +254,8 @@ void xfbdev_handle_query_font(int ci, const uint8_t *req, size_t len)
 	uint8_t hdr[60];
 	uint8_t *extra;
 	size_t nchars, extra_bytes;
-	uint16_t i;
+	uint16_t i, nprops = 0;
+	Atom font_atom = None;
 	XFontGlyph minb, maxb;
 
 	if (len < 8u)
@@ -245,8 +270,13 @@ void xfbdev_handle_query_font(int ci, const uint8_t *req, size_t len)
 		return;
 	}
 	nchars = (f->last_char >= f->first_char) ? (size_t)(f->last_char - f->first_char + 1) : 0u;
-	/* xQueryFontReply is 60 bytes (32B header + 28B trailing) + nCharInfos * 12 bytes */
-	extra_bytes = 28u + nchars * 12u;
+	if (f->xlfd[0] != '\0') {
+		font_atom = xfbdev_intern_atom(f->xlfd, strlen(f->xlfd), 0);
+		if (font_atom != None)
+			nprops = 1u;
+	}
+	/* xQueryFontReply is 60 bytes (32B header + 28B trailing) + nFontProps * 8 + nCharInfos * 12 */
+	extra_bytes = 28u + (size_t)nprops * 8u + nchars * 12u;
 
 	minb.lbearing = 0; minb.rbearing = f->max_width; minb.width = f->max_width;
 	minb.ascent = f->ascent; minb.descent = f->descent; minb.attributes = 0;
@@ -277,7 +307,7 @@ void xfbdev_handle_query_font(int ci, const uint8_t *req, size_t len)
 	fc_wr16(hdr + 40, f->first_char);   /* min_char_or_byte2 */
 	fc_wr16(hdr + 42, f->last_char);    /* max_char_or_byte2 */
 	fc_wr16(hdr + 44, f->default_char); /* default_char */
-	fc_wr16(hdr + 46, 0);               /* nFontProps */
+	fc_wr16(hdr + 46, nprops);          /* nFontProps */
 	hdr[48] = 0;                        /* drawDirection = LeftToRight */
 	hdr[49] = 0;                        /* minByte1 */
 	hdr[50] = 0;                        /* maxByte1 */
@@ -290,9 +320,13 @@ void xfbdev_handle_query_font(int ci, const uint8_t *req, size_t len)
 	if (!extra)
 		return;
 	memcpy(extra, hdr + 32, 28);
+	if (nprops == 1u) {
+		fc_wr32(extra + 28u, XA_FONT);
+		fc_wr32(extra + 32u, font_atom);
+	}
 	for (i = 0; i < (uint16_t)nchars; i++) {
 		const XFontGlyph *g = xfont_get_glyph(f, (uint16_t)(f->first_char + i));
-		if (g) fill_xcharinfo(extra + 28u + (size_t)i * 12u, g);
+		if (g) fill_xcharinfo(extra + 28u + (size_t)nprops * 8u + (size_t)i * 12u, g);
 	}
 	xfbdev_send_pkt(ci, hdr);
 	if (g_clients[ci].active && xfbdev_write_all(g_clients[ci].fd, extra, extra_bytes) != 0)
@@ -346,8 +380,71 @@ void xfbdev_handle_query_text_extents(int ci, const uint8_t *req, size_t len)
 	xfbdev_send_pkt(ci, rep);
 }
 
+static int synthesize_xlfd(const char *pat, char *out, size_t cap)
+{
+	static const char *const defs[14] = {
+		"misc", "fixed", "medium", "r", "normal", "", "13",
+		"120", "75", "75", "c", "60", "iso8859", "1"
+	};
+	char copy[256];
+	const char *fields[14];
+	char *p;
+	int f = 0;
+
+	if (!pat || pat[0] != '-' || !out || cap < 32u)
+		return 0;
+	snprintf(copy, sizeof(copy), "%s", pat + 1);
+	p = copy;
+	while (f < 14) {
+		char *dash = strchr(p, '-');
+		if (dash)
+			*dash = '\0';
+		if (p[0] == '\0' || strchr(p, '*') != NULL || strchr(p, '?') != NULL) {
+			/* Strip wildcards if concrete prefix/suffix exists, else use default */
+			if (p[0] != '\0' && strcmp(p, "*") != 0 && strchr(p, '?') == NULL) {
+				char *s = p, *d = p;
+				while (*s) {
+					if (*s != '*') *d++ = *s;
+					s++;
+				}
+				*d = '\0';
+				fields[f] = (*p) ? p : defs[f];
+			} else {
+				fields[f] = (f == 5 && p[0] == '\0') ? "" : defs[f];
+			}
+		} else {
+			fields[f] = p;
+		}
+		f++;
+		if (!dash)
+			break;
+		p = dash + 1;
+	}
+	while (f < 14) {
+		fields[f] = defs[f];
+		f++;
+	}
+	snprintf(out, cap, "-%s-%s-%s-%s-%s-%s-%s-%s-%s-%s-%s-%s-%s-%s",
+	    fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6],
+	    fields[7], fields[8], fields[9], fields[10], fields[11], fields[12], fields[13]);
+	return xfont_xlfd_match(pat, out);
+}
+
 void xfbdev_handle_list_fonts(int ci, const uint8_t *req, size_t len, int with_info)
 {
+	static const char *const k_builtin_xlfds[] = {
+		"-misc-fixed-medium-r-normal--13-120-75-75-c-60-iso8859-1",
+		"-misc-fixed-medium-r-normal--13-120-75-75-c-60-iso10646-1",
+		"-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso8859-1",
+		"-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso10646-1",
+		"-misc-fixed-bold-r-normal--15-140-75-75-c-90-iso8859-1",
+		"-misc-fixed-bold-r-normal--15-140-75-75-c-90-iso10646-1",
+		"-adobe-helvetica-medium-r-normal--12-120-75-75-p-67-iso8859-1",
+		"-adobe-helvetica-medium-r-normal--12-120-75-75-p-67-iso10646-1",
+		"-adobe-helvetica-bold-r-normal--12-120-75-75-p-70-iso8859-1",
+		"-adobe-helvetica-bold-r-normal--12-120-75-75-p-70-iso10646-1",
+		"cursor",
+	};
 	uint16_t max_names, plen;
 	char pat[256];
 	XFontNameList lst;
@@ -371,15 +468,21 @@ void xfbdev_handle_list_fonts(int ci, const uint8_t *req, size_t len, int with_i
 		if (strncmp(fp, "tcp/", 4) == 0) {
 			(void)xfs_list_fonts(fp, pat, (int)max_names, &lst);
 		} else if (strcmp(fp, "built-ins") == 0) {
+			int bi;
 			if (xfont_xlfd_match(pat, "fixed"))
-				xfont_namelist_add(&lst, "-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso8859-1");
-			if (xfont_xlfd_match(pat, "-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso8859-1"))
-				xfont_namelist_add(&lst, "-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso8859-1");
-			if (xfont_xlfd_match(pat, "cursor"))
-				xfont_namelist_add(&lst, "cursor");
+				xfont_namelist_add(&lst, "-misc-fixed-medium-r-normal--13-120-75-75-c-60-iso8859-1");
+			for (bi = 0; bi < (int)(sizeof(k_builtin_xlfds) / sizeof(k_builtin_xlfds[0])) && lst.count < (int)max_names; bi++) {
+				if (xfont_xlfd_match(pat, k_builtin_xlfds[bi]))
+					xfont_namelist_add(&lst, k_builtin_xlfds[bi]);
+			}
 		} else {
 			xfont_dir_list(fp, pat, &lst, (int)max_names);
 		}
+	}
+	if (lst.count == 0 && max_names > 0 && pat[0] == '-') {
+		char synth[256];
+		if (synthesize_xlfd(pat, synth, sizeof(synth)))
+			xfont_namelist_add(&lst, synth);
 	}
 
 	if (!with_info) {
@@ -417,25 +520,53 @@ void xfbdev_handle_list_fonts(int ci, const uint8_t *req, size_t len, int with_i
 		for (i = 0; i < lst.count; i++) {
 			size_t nl = strlen(lst.names[i]);
 			size_t npad = fc_pad4(nl);
+			const char *xlfd;
+			Atom font_atom;
+			uint16_t nprops;
+			size_t extra_sz;
 			uint8_t irep[60];
-			uint8_t *extra = (uint8_t *)calloc(1, 28u + npad);
+			uint8_t *extra;
+
+			if (lst.names[i][0] == '-')
+				xlfd = lst.names[i];
+			else if (strcmp(lst.names[i], "cursor") == 0)
+				xlfd = "-adobe-cursor-medium-r-normal--16-160-75-75-p-160-sun-fontspecific";
+			else if (strcmp(lst.names[i], "9x15") == 0 ||
+			         strcmp(lst.names[i], "10x20") == 0 ||
+			         strcmp(lst.names[i], "variable") == 0)
+				xlfd = "-misc-fixed-bold-r-normal--15-140-75-75-c-90-iso8859-1";
+			else if (strcmp(lst.names[i], "8x16") == 0 ||
+			         strcmp(lst.names[i], "7x14") == 0)
+				xlfd = "-misc-fixed-medium-r-normal--16-160-75-75-c-80-iso8859-1";
+			else
+				xlfd = "-misc-fixed-medium-r-normal--13-120-75-75-c-60-iso8859-1";
+
+			font_atom = xfbdev_intern_atom(xlfd, strlen(xlfd), 0);
+			nprops = (font_atom != None) ? 1u : 0u;
+			extra_sz = 28u + (size_t)nprops * 8u + npad;
+			extra = (uint8_t *)calloc(1, extra_sz);
 			if (!extra) break;
 			memset(irep, 0, sizeof(irep));
 			irep[0] = 1;
 			irep[1] = (uint8_t)(nl & 0xffu);
 			fc_wr16(irep + 2, g_clients[ci].seq);
-			fc_wr32(irep + 4, (uint32_t)((28u + npad) / 4u));
+			fc_wr32(irep + 4, (uint32_t)(extra_sz / 4u));
 			fc_wr16(irep + 40, 32);
 			fc_wr16(irep + 42, 126);
 			fc_wr16(irep + 44, 32);
+			fc_wr16(irep + 46, nprops);
 			irep[51] = 1;
 			fc_wr16(irep + 52, 13);
 			fc_wr16(irep + 54, 3);
 			fc_wr32(irep + 56, (uint32_t)(lst.count - i - 1));
 			memcpy(extra, irep + 32, 28);
-			memcpy(extra + 28, lst.names[i], nl);
+			if (nprops == 1u) {
+				fc_wr32(extra + 28, (uint32_t)XA_FONT);
+				fc_wr32(extra + 32, (uint32_t)font_atom);
+			}
+			memcpy(extra + 28u + (size_t)nprops * 8u, lst.names[i], nl);
 			xfbdev_send_pkt(ci, irep);
-			if (g_clients[ci].active && xfbdev_write_all(g_clients[ci].fd, extra, 28u + npad) != 0)
+			if (g_clients[ci].active && xfbdev_write_all(g_clients[ci].fd, extra, extra_sz) != 0)
 				xfbdev_close_client(ci);
 			free(extra);
 		}
@@ -608,14 +739,20 @@ void xfbdev_cmap_init(void)
 		g_cmap[232u + i] = (v << 16) | (v << 8) | v;
 	}
 	memset(g_cmap_rw, 0, sizeof(g_cmap_rw));
+	cmap_lut_invalidate();
 	xfbdev_hw_set_palette(0u, 256u, g_cmap);
 }
 
 uint8_t xfbdev_cmap_nearest(uint8_t r, uint8_t g, uint8_t b)
 {
+	uint16_t key = (uint16_t)(((uint16_t)(r >> 3) << 10) |
+	    ((uint16_t)(g >> 3) << 5) | (uint16_t)(b >> 3));
 	uint32_t best_dist = 0x7FFFFFFFu;
 	uint8_t best_idx = 0u;
 	uint32_t i;
+
+	if (g_cmap_lut_gen[key] == g_cmap_gen)
+		return g_cmap_lut_val[key];
 
 	for (i = 0; i < 256u; i++) {
 		uint32_t c;
@@ -628,13 +765,17 @@ uint8_t xfbdev_cmap_nearest(uint8_t r, uint8_t g, uint8_t b)
 		dg = (int)g - (int)((c >> 8) & 0xFFu);
 		db = (int)b - (int)(c & 0xFFu);
 		d = (uint32_t)(dr * dr + dg * dg + db * db);
-		if (d == 0u)
-			return (uint8_t)i;
+		if (d == 0u) {
+			best_idx = (uint8_t)i;
+			break;
+		}
 		if (d < best_dist) {
 			best_dist = d;
 			best_idx = (uint8_t)i;
 		}
 	}
+	g_cmap_lut_val[key] = best_idx;
+	g_cmap_lut_gen[key] = g_cmap_gen;
 	return best_idx;
 }
 
@@ -729,6 +870,8 @@ void xfbdev_handle_alloc_color_cells(int ci, const uint8_t *req, size_t len)
 				extra[got++] = (uint32_t)i;
 			}
 		}
+		if (got > 0)
+			cmap_lut_invalidate();
 	}
 	memset(rep, 0, sizeof(rep));
 	rep[0] = 1;
@@ -757,6 +900,8 @@ void xfbdev_handle_free_colors(int ci, const uint8_t *req, size_t len)
 		if (px < 256u)
 			g_cmap_rw[px] = 0u;
 	}
+	if (n > 0)
+		cmap_lut_invalidate();
 }
 
 void xfbdev_handle_store_colors(int ci, const uint8_t *req, size_t len)
@@ -782,6 +927,8 @@ void xfbdev_handle_store_colors(int ci, const uint8_t *req, size_t len)
 			xfbdev_hw_set_palette(px, 1u, &g_cmap[px]);
 		}
 	}
+	if (n > 0)
+		cmap_lut_invalidate();
 }
 
 void xfbdev_handle_store_named_color(int ci, const uint8_t *req, size_t len)
@@ -807,6 +954,7 @@ void xfbdev_handle_store_named_color(int ci, const uint8_t *req, size_t len)
 		uint8_t cg = (flags & 2u) ? g : (uint8_t)((cur >> 8) & 0xFFu);
 		uint8_t cb = (flags & 4u) ? b : (uint8_t)(cur & 0xFFu);
 		g_cmap[px] = ((uint32_t)cr << 16) | ((uint32_t)cg << 8) | (uint32_t)cb;
+		cmap_lut_invalidate();
 		xfbdev_hw_set_palette(px, 1u, &g_cmap[px]);
 	}
 }

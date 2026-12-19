@@ -58,7 +58,11 @@ int main(int argc, char **argv)
 
 	srv_pid = fork();
 	if (srv_pid == 0) {
-		execl(srv, "Xfbdev", ":0", (char *)NULL);
+		const char *auth = getenv("XAUTHORITY");
+		if (auth && *auth && access(auth, R_OK) == 0)
+			execl(srv, "Xfbdev", ":0", "-auth", auth, (char *)NULL);
+		else
+			execl(srv, "Xfbdev", ":0", (char *)NULL);
 		perror("xinit: exec Xfbdev");
 		_exit(127);
 	}

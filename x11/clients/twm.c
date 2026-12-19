@@ -97,7 +97,7 @@ static ManagedWin *find_by_frame(Window f)
 	return NULL;
 }
 
-static void draw_frame(ManagedWin *mw)
+static void draw_titlebar(ManagedWin *mw)
 {
 	int active = (mw->client == g_focused);
 	unsigned long bg = active ? g_px_active : g_px_inact;
@@ -111,13 +111,22 @@ static void draw_frame(ManagedWin *mw)
 	XDrawImageString(g_dpy, mw->titlebar, g_gc, 6, 16,
 	    mw->name[0] ? mw->name : "PanoBSD",
 	    (int)strlen(mw->name[0] ? mw->name : "PanoBSD"));
+}
 
+static void draw_closebtn(ManagedWin *mw)
+{
 	XSetForeground(g_dpy, g_gc, g_px_close);
 	XFillRectangle(g_dpy, mw->closebtn, g_gc, 0, 0, CLOSE_W, CLOSE_W);
 	XSetForeground(g_dpy, g_gc, g_px_text);
 	XDrawRectangle(g_dpy, mw->closebtn, g_gc, 0, 0, CLOSE_W - 1, CLOSE_W - 1);
 	XDrawLine(g_dpy, mw->closebtn, g_gc, 4, 4, CLOSE_W - 5, CLOSE_W - 5);
 	XDrawLine(g_dpy, mw->closebtn, g_gc, CLOSE_W - 5, 4, 4, CLOSE_W - 5);
+}
+
+static void draw_frame(ManagedWin *mw)
+{
+	draw_titlebar(mw);
+	draw_closebtn(mw);
 }
 
 static void focus_window(ManagedWin *mw)
@@ -127,12 +136,13 @@ static void focus_window(ManagedWin *mw)
 	g_focused = mw ? mw->client : PointerRoot;
 	XSetInputFocus(g_dpy, mw ? mw->client : PointerRoot, RevertToPointerRoot, CurrentTime);
 	if (mw) {
-		XRaiseWindow(g_dpy, mw->frame);
-		draw_frame(mw);
+		if (mw->client != prev)
+			XRaiseWindow(g_dpy, mw->frame);
+		draw_titlebar(mw);
 	}
 	if (prev != None && prev != (mw ? mw->client : None)) {
 		pmw = find_by_client(prev);
-		if (pmw) draw_frame(pmw);
+		if (pmw) draw_titlebar(pmw);
 	}
 }
 
@@ -190,10 +200,10 @@ static void manage_window(Window cw)
 
 	XReparentWindow(g_dpy, cw, mw->frame, 0, TITLE_H);
 	XMoveResizeWindow(g_dpy, cw, 0, TITLE_H, (unsigned)mw->w, (unsigned)mw->h);
-	XMapWindow(g_dpy, mw->frame);
 	XMapWindow(g_dpy, mw->titlebar);
 	XMapWindow(g_dpy, mw->closebtn);
 	XMapWindow(g_dpy, cw);
+	XMapWindow(g_dpy, mw->frame);
 	focus_window(mw);
 }
 
@@ -251,6 +261,7 @@ static void spawn_bg(const char *cmd)
 {
 	pid_t pid = fork();
 	if (pid == 0) {
+		close(ConnectionNumber(g_dpy));
 		setsid();
 		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
 		_exit(127);
@@ -331,17 +342,20 @@ int main(int argc, char **argv)
 			ManagedWin *mw = find_by_client(ev.xconfigurerequest.window);
 			memset(&ch, 0, sizeof(ch));
 			if (mw) {
+				int ow = mw->w, oh = mw->h;
 				if (ev.xconfigurerequest.value_mask & CWWidth)
 					mw->w = ev.xconfigurerequest.width;
 				if (ev.xconfigurerequest.value_mask & CWHeight)
 					mw->h = ev.xconfigurerequest.height;
-				XMoveResizeWindow(g_dpy, mw->frame, mw->x, mw->y,
-				    (unsigned)mw->w, (unsigned)(mw->h + TITLE_H));
-				XMoveResizeWindow(g_dpy, mw->titlebar, 0, 0, (unsigned)mw->w, TITLE_H);
-				XMoveWindow(g_dpy, mw->closebtn, mw->w - CLOSE_W - 2, 2);
-				XMoveResizeWindow(g_dpy, mw->client, 0, TITLE_H,
-				    (unsigned)mw->w, (unsigned)mw->h);
-				draw_frame(mw);
+				if (mw->w != ow || mw->h != oh) {
+					XMoveResizeWindow(g_dpy, mw->frame, mw->x, mw->y,
+					    (unsigned)mw->w, (unsigned)(mw->h + TITLE_H));
+					XMoveResizeWindow(g_dpy, mw->titlebar, 0, 0, (unsigned)mw->w, TITLE_H);
+					XMoveWindow(g_dpy, mw->closebtn, mw->w - CLOSE_W - 2, 2);
+					XMoveResizeWindow(g_dpy, mw->client, 0, TITLE_H,
+					    (unsigned)mw->w, (unsigned)mw->h);
+					draw_frame(mw);
+				}
 			} else {
 				ch.x = ev.xconfigurerequest.x;
 				ch.y = ev.xconfigurerequest.y;
@@ -375,11 +389,20 @@ int main(int argc, char **argv)
 		}
 
 		case Expose:
+			if (ev.xexpose.count > 0)
+				break;
+			while (XCheckTypedWindowEvent(g_dpy, ev.xexpose.window, Expose, &ev))
+				;
 			if (ev.xexpose.window == g_menu) {
 				draw_menu();
 			} else {
 				ManagedWin *mw = find_by_frame(ev.xexpose.window);
-				if (mw) draw_frame(mw);
+				if (mw) {
+					if (ev.xexpose.window == mw->titlebar)
+						draw_titlebar(mw);
+					else if (ev.xexpose.window == mw->closebtn)
+						draw_closebtn(mw);
+				}
 			}
 			break;
 

@@ -366,11 +366,25 @@ static void render_composite_glyphs(int ci, uint8_t op, uint32_t src_id, uint32_
 	uint16_t dw = 0, dh = 0;
 	uint8_t ddep = 0;
 	int pen_x = 0, pen_y = 0;
+	int solid_src = 0, solid_opaque = 0;
+	uint32_t solid_argb = 0u, solid_px = 0u;
 	size_t off = 0;
 	(void)ci; (void)x_src; (void)y_src;
 
 	if (!src || !dst || !gs || xfbdev_drawable_size(dst->drawable, &dw, &dh, &ddep) != 0)
 		return;
+
+	solid_src = src->is_solid;
+	if (solid_src) {
+		solid_argb = src->solid_argb;
+		if (((solid_argb >> 24) & 0xffu) == 255u) {
+			solid_opaque = 1;
+			solid_px = xfbdev_argb_to_pixel(
+			    (uint8_t)((solid_argb >> 16) & 0xffu),
+			    (uint8_t)((solid_argb >> 8) & 0xffu),
+			    (uint8_t)(solid_argb & 0xffu), ddep);
+		}
+	}
 
 	while (off + 8u <= elen) {
 		uint8_t cnt = elts[off];
@@ -418,7 +432,12 @@ static void render_composite_glyphs(int ci, uint8_t op, uint32_t src_id, uint32_
 						alpha = ge->data[ry * ge->w + rx];
 						if (alpha == 0)
 							continue;
-						sv = pic_sample_argb(src, dx_p, dy_p);
+						if (solid_opaque && alpha == 255u &&
+						    (op == PictOpOver || op == PictOpSrc)) {
+							xfbdev_fill_rect(dst->drawable, dx_p, dy_p, 1, 1, solid_px);
+							continue;
+						}
+						sv = solid_src ? solid_argb : pic_sample_argb(src, dx_p, dy_p);
 						dv = xfbdev_drawable_get_argb(dst->drawable, dx_p, dy_p);
 						out = blend_premul(op, sv, dv, alpha);
 						xfbdev_drawable_put_argb(dst->drawable, dx_p, dy_p, out);
@@ -574,6 +593,21 @@ void xfbdev_render_handle(int ci, const uint8_t *req, size_t len)
 		w  = r_rd16(req + 32);
 		h  = r_rd16(req + 34);
 
+		if (src->is_solid && !msk && (!dst->clip_rects || dst->nclip_rects == 0)) {
+			uint32_t argb = src->solid_argb;
+			uint8_t sa = (uint8_t)((argb >> 24) & 0xffu);
+			if (op == PictOpOver && sa == 0u)
+				break;
+			if (op == PictOpClear || op == PictOpSrc || (op == PictOpOver && sa == 255u)) {
+				uint32_t px = (op == PictOpClear) ? 0u : xfbdev_argb_to_pixel(
+				    (uint8_t)((argb >> 16) & 0xffu),
+				    (uint8_t)((argb >> 8) & 0xffu),
+				    (uint8_t)(argb & 0xffu), ddep);
+				xfbdev_fill_rect(dst->drawable, dx, dy, (int)w, (int)h, px);
+				break;
+			}
+		}
+
 		for (ry = 0; ry < (int)h; ry++) {
 			int py = dy + ry;
 			if (py < 0 || py >= (int)dh) continue;
@@ -612,6 +646,20 @@ void xfbdev_render_handle(int ci, const uint8_t *req, size_t len)
 		       (((uint32_t)(r_rd16(req + 14) >> 8)) << 8)  |
 		       ((uint32_t)(r_rd16(req + 16) >> 8));
 		n = (int)((len - 20u) / 8u);
+		if ((!dst->clip_rects || dst->nclip_rects == 0) &&
+		    (op == PictOpClear || op == PictOpSrc ||
+		    (op == PictOpOver && ((argb >> 24) & 0xffu) == 255u))) {
+			uint32_t px = (op == PictOpClear) ? 0u : xfbdev_argb_to_pixel(
+			    (uint8_t)((argb >> 16) & 0xffu),
+			    (uint8_t)((argb >> 8) & 0xffu),
+			    (uint8_t)(argb & 0xffu), ddep);
+			for (i = 0; i < n; i++) {
+				const uint8_t *rp = req + 20u + (size_t)i * 8u;
+				xfbdev_fill_rect(dst->drawable, r_rds16(rp + 0), r_rds16(rp + 2),
+				    (int)r_rd16(rp + 4), (int)r_rd16(rp + 6), px);
+			}
+			break;
+		}
 		for (i = 0; i < n; i++) {
 			const uint8_t *rp = req + 20u + (size_t)i * 8u;
 			int16_t rx0 = r_rds16(rp + 0), ry0 = r_rds16(rp + 2);

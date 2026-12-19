@@ -52,6 +52,8 @@ static int      g_cur_param = -1;
 
 static int      g_pty_fd = -1;
 static pid_t    g_child_pid = -1;
+static uint8_t  g_dirty_row[MAX_ROWS];
+static int      g_batch_mode = 0;
 
 static void init_palette(void)
 {
@@ -88,37 +90,42 @@ static void draw_cell(int r, int c, int invert)
 	XDrawImageString(g_dpy, g_win, g_gc, c * FONT_W, r * FONT_H + FONT_ASCENT, buf, 1);
 }
 
-static void redraw_all(void)
+static void redraw_row(int r)
 {
-	int r, c;
-	for (r = 0; r < g_rows; r++) {
-		int run_start = 0;
-		while (run_start < g_cols) {
-			uint8_t fg = g_cells[r][run_start].fg;
-			uint8_t bg = g_cells[r][run_start].bg;
-			char line[MAX_COLS + 1];
-			int n = 0;
-			for (c = run_start; c < g_cols; c++) {
-				if ((r == g_cur_r && c == g_cur_c) ||
-				    (r == g_cur_r && c == run_start && run_start == g_cur_c))
-					break;
-				if (g_cells[r][c].fg != fg || g_cells[r][c].bg != bg)
-					break;
-				line[n++] = (g_cells[r][c].ch >= 0x20 && g_cells[r][c].ch <= 0x7e) ?
-				    g_cells[r][c].ch : ' ';
-			}
-			if (n > 0) {
-				XSetForeground(g_dpy, g_gc, g_pal[fg & 15u]);
-				XSetBackground(g_dpy, g_gc, g_pal[bg & 15u]);
-				XDrawImageString(g_dpy, g_win, g_gc,
-				    run_start * FONT_W, r * FONT_H + FONT_ASCENT, line, n);
-				run_start += n;
-			} else {
-				draw_cell(r, run_start, (r == g_cur_r && run_start == g_cur_c));
-				run_start++;
-			}
+	int run_start = 0;
+	if (r < 0 || r >= g_rows)
+		return;
+	while (run_start < g_cols) {
+		uint8_t fg = g_cells[r][run_start].fg;
+		uint8_t bg = g_cells[r][run_start].bg;
+		char line[MAX_COLS + 1];
+		int n = 0, c;
+		for (c = run_start; c < g_cols; c++) {
+			if (r == g_cur_r && c == g_cur_c)
+				break;
+			if (g_cells[r][c].fg != fg || g_cells[r][c].bg != bg)
+				break;
+			line[n++] = (g_cells[r][c].ch >= 0x20 && g_cells[r][c].ch <= 0x7e) ?
+			    g_cells[r][c].ch : ' ';
+		}
+		if (n > 0) {
+			XSetForeground(g_dpy, g_gc, g_pal[fg & 15u]);
+			XSetBackground(g_dpy, g_gc, g_pal[bg & 15u]);
+			XDrawImageString(g_dpy, g_win, g_gc,
+			    run_start * FONT_W, r * FONT_H + FONT_ASCENT, line, n);
+			run_start += n;
+		} else {
+			draw_cell(r, run_start, (r == g_cur_r && run_start == g_cur_c));
+			run_start++;
 		}
 	}
+}
+
+static void redraw_all(void)
+{
+	int r;
+	for (r = 0; r < g_rows; r++)
+		redraw_row(r);
 }
 
 static void clear_range(int r0, int c0, int r1, int c1)
@@ -148,12 +155,17 @@ static void scroll_up(void)
 		g_cells[g_rows - 1][c].fg = g_fg;
 		g_cells[g_rows - 1][c].bg = g_bg;
 	}
+	g_cur_r = g_rows - 1;
+	if (g_batch_mode) {
+		for (r = 0; r < g_rows; r++)
+			g_dirty_row[r] = 1;
+		return;
+	}
 	XCopyArea(g_dpy, g_win, g_win, g_gc,
 	    0, FONT_H, (unsigned)(g_cols * FONT_W), (unsigned)((g_rows - 1) * FONT_H), 0, 0);
 	XSetForeground(g_dpy, g_gc, g_pal[g_bg & 15u]);
 	XFillRectangle(g_dpy, g_win, g_gc,
 	    0, (g_rows - 1) * FONT_H, (unsigned)(g_cols * FONT_W), FONT_H);
-	g_cur_r = g_rows - 1;
 }
 
 static void apply_sgr(int code)
@@ -196,7 +208,8 @@ static void term_putc(unsigned char ch)
 		if (g_cur_param >= 0 && g_nparams < 8)
 			g_params[g_nparams++] = g_cur_param;
 		g_esc_state = 0;
-		draw_cell(g_cur_r, g_cur_c, 0);
+		if (!g_batch_mode)
+			draw_cell(g_cur_r, g_cur_c, 0);
 		switch (ch) {
 		case 'A': g_cur_r = (g_cur_r > p0) ? (g_cur_r - p0) : 0; break;
 		case 'B': g_cur_r = (g_cur_r + p0 < g_rows) ? (g_cur_r + p0) : g_rows - 1; break;
@@ -207,18 +220,31 @@ static void term_putc(unsigned char ch)
 			g_cur_r = (p0 - 1 < g_rows) ? (p0 - 1) : g_rows - 1;
 			g_cur_c = (p1 - 1 < g_cols) ? (p1 - 1) : g_cols - 1;
 			break;
-		case 'J':
+		case 'J': {
+			int r0;
 			if (g_nparams > 0 && g_params[0] == 2) {
 				clear_range(0, 0, g_rows - 1, g_cols - 1);
 				g_cur_r = g_cur_c = 0;
+				r0 = 0;
 			} else {
 				clear_range(g_cur_r, g_cur_c, g_rows - 1, g_cols - 1);
+				r0 = g_cur_r;
 			}
-			redraw_all();
+			if (g_batch_mode) {
+				int rr;
+				for (rr = r0; rr < g_rows; rr++)
+					g_dirty_row[rr] = 1;
+			} else {
+				redraw_all();
+			}
 			break;
+		}
 		case 'K':
 			clear_range(g_cur_r, g_cur_c, g_cur_r, g_cols - 1);
-			redraw_all();
+			if (g_batch_mode)
+				g_dirty_row[g_cur_r] = 1;
+			else
+				redraw_row(g_cur_r);
 			break;
 		case 'm': {
 			int i;
@@ -227,11 +253,13 @@ static void term_putc(unsigned char ch)
 			break;
 		}
 		}
-		draw_cell(g_cur_r, g_cur_c, 1);
+		if (!g_batch_mode)
+			draw_cell(g_cur_r, g_cur_c, 1);
 		return;
 	}
 
-	draw_cell(g_cur_r, g_cur_c, 0);
+	if (!g_batch_mode)
+		draw_cell(g_cur_r, g_cur_c, 0);
 	if (ch == 0x1b) {
 		g_esc_state = 1;
 	} else if (ch == '\r') {
@@ -247,13 +275,17 @@ static void term_putc(unsigned char ch)
 		g_cells[g_cur_r][g_cur_c].ch = (char)ch;
 		g_cells[g_cur_r][g_cur_c].fg = g_fg;
 		g_cells[g_cur_r][g_cur_c].bg = g_bg;
-		draw_cell(g_cur_r, g_cur_c, 0);
+		if (g_batch_mode)
+			g_dirty_row[g_cur_r] = 1;
+		else
+			draw_cell(g_cur_r, g_cur_c, 0);
 		if (++g_cur_c >= g_cols) {
 			g_cur_c = 0;
 			if (++g_cur_r >= g_rows) scroll_up();
 		}
 	}
-	draw_cell(g_cur_r, g_cur_c, 1);
+	if (!g_batch_mode)
+		draw_cell(g_cur_r, g_cur_c, 1);
 }
 
 static int open_pty_pair(char slave_name[32])
@@ -297,6 +329,8 @@ int main(int argc, char **argv)
 			dname = argv[i + 1];
 	}
 
+	signal(SIGPIPE, SIG_IGN);
+
 	g_dpy = XOpenDisplay(dname);
 	if (!g_dpy) {
 		fprintf(stderr, "xterm: cannot open display\n");
@@ -333,9 +367,12 @@ int main(int argc, char **argv)
 	}
 	update_pty_winsz();
 
+	xfd = ConnectionNumber(g_dpy);
+
 	g_child_pid = fork();
 	if (g_child_pid == 0) {
 		int sfd;
+		close(xfd);
 		setsid();
 		sfd = open(slave_name, O_RDWR);
 		if (sfd >= 0) {
@@ -351,7 +388,6 @@ int main(int argc, char **argv)
 		_exit(127);
 	}
 	fcntl(g_pty_fd, F_SETFL, O_NONBLOCK);
-	xfd = ConnectionNumber(g_dpy);
 
 	for (;;) {
 		fd_set rfds;
@@ -360,8 +396,13 @@ int main(int argc, char **argv)
 
 		while (XPending(g_dpy) > 0) {
 			XEvent ev;
-			XNextEvent(g_dpy, &ev);
-			if (ev.type == Expose && ev.xexpose.count == 0) {
+			if (XNextEvent(g_dpy, &ev) != 0)
+				goto done;
+			if (ev.type == Expose) {
+				if (ev.xexpose.count > 0)
+					continue;
+				while (XCheckTypedWindowEvent(g_dpy, g_win, Expose, &ev))
+					;
 				redraw_all();
 			} else if (ev.type == ConfigureNotify) {
 				int nc = ev.xconfigure.width / FONT_W;
@@ -410,8 +451,18 @@ int main(int argc, char **argv)
 					continue;
 				break;
 			}
+			draw_cell(g_cur_r, g_cur_c, 0);
+			memset(g_dirty_row, 0, sizeof(g_dirty_row));
+			g_batch_mode = 1;
 			for (i = 0; i < (int)n; i++)
 				term_putc((unsigned char)rbuf[i]);
+			g_batch_mode = 0;
+			for (i = 0; i < g_rows; i++) {
+				if (g_dirty_row[i])
+					redraw_row(i);
+			}
+			if (!g_dirty_row[g_cur_r])
+				draw_cell(g_cur_r, g_cur_c, 1);
 			XFlush(g_dpy);
 		}
 		if (g_child_pid > 0 && waitpid(g_child_pid, NULL, WNOHANG) == g_child_pid)

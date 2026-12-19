@@ -83,6 +83,7 @@ typedef struct {
 typedef struct {
 	int      fd;
 	int      active;
+	int      closing;
 	int      setup_done;
 	int      big_req_enabled;
 	int      is_local;
@@ -111,6 +112,7 @@ extern uint32_t g_cmap[256];
 int  xfbdev_write_all(int fd, const void *buf, size_t len);
 void xfbdev_send_pkt(int ci, const void *pkt32);
 void xfbdev_close_client(int ci);
+Atom xfbdev_intern_atom(const char *name, size_t len, int only_if_exists);
 
 /* Drawable accessors implemented in xfbdev.c */
 SWin    *xfbdev_find_win(Window wid);
@@ -118,6 +120,7 @@ SPixmap *xfbdev_find_pixmap(Pixmap pid);
 int      xfbdev_drawable_size(Drawable d, uint16_t *w, uint16_t *h, uint8_t *depth);
 uint32_t xfbdev_drawable_get_argb(Drawable d, int x, int y);
 void     xfbdev_drawable_put_argb(Drawable d, int x, int y, uint32_t argb);
+void     xfbdev_fill_rect(Drawable d, int x, int y, int rw, int rh, uint32_t color);
 uint32_t xfbdev_argb_to_pixel(uint8_t r, uint8_t g, uint8_t b, uint8_t depth);
 void     xfbdev_pixel_to_argb(uint32_t px, uint8_t depth, uint8_t *a, uint8_t *r, uint8_t *g, uint8_t *b);
 void     xfbdev_hw_set_palette(uint32_t start, uint32_t count, const uint32_t *entries);

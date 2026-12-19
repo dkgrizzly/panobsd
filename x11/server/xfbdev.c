@@ -36,7 +36,7 @@
 #include "../common/xdmcp.h"
 #include "xfbdev_internal.h"
 
-#define MAX_ATOMS       256
+#define MAX_ATOMS       1024
 #define MAX_GRABS       32
 #define MAX_SELECTIONS  16
 #define PAD4(n)         (((n) + 3u) & ~3u)
@@ -73,6 +73,7 @@ typedef struct {
 } SSelection;
 
 static volatile sig_atomic_t g_running = 1;
+static volatile sig_atomic_t g_exit_sig = 0;
 static int       g_mock_mode = 0;
 static int       g_display_num = 0;
 static int       g_listen_tcp = 1;
@@ -152,7 +153,7 @@ static void wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 
 static void sig_handler(int sig)
 {
-	(void)sig;
+	g_exit_sig = sig;
 	g_running = 0;
 }
 
@@ -175,12 +176,22 @@ static int write_all_nb(int fd, const void *buf, size_t len)
 			if (errno == EAGAIN || errno == EWOULDBLOCK) {
 				fd_set wfds;
 				struct timeval tv;
-				FD_ZERO(&wfds);
-				FD_SET(fd, &wfds);
-				tv.tv_sec = 0;
-				tv.tv_usec = 250000;
-				if (select(fd + 1, NULL, &wfds, NULL, &tv) <= 0)
-					return -1;
+				int sr;
+				for (;;) {
+					FD_ZERO(&wfds);
+					FD_SET(fd, &wfds);
+					tv.tv_sec = 2;
+					tv.tv_usec = 0;
+					sr = select(fd + 1, NULL, &wfds, NULL, &tv);
+					if (sr < 0) {
+						if (errno == EINTR)
+							continue;
+						return -1;
+					}
+					if (sr == 0)
+						return -1;
+					break;
+				}
 				continue;
 			}
 			return -1;
@@ -732,6 +743,107 @@ static int point_obscured_in_win(const SWin *w, int sx, int sy, int include_infe
 	return 0;
 }
 
+static int collect_obscuring_rects(const SWin *w, int cx0, int cy0, int cx1, int cy1,
+    int inc_inf, SRect *obs, int max_obs)
+{
+	const SWin *cur = w;
+	int n = 0;
+
+	if (!inc_inf) {
+		const SWin *ch;
+		for (ch = w->first_child; ch && n < max_obs; ch = ch->next_sib) {
+			int px0, py0, px1, py1, bw;
+			if (!ch->mapped)
+				continue;
+			win_abs_origin(ch, &px0, &py0);
+			bw = (int)ch->border_width;
+			px1 = px0 + (int)ch->width + bw;
+			py1 = py0 + (int)ch->height + bw;
+			px0 -= bw;
+			py0 -= bw;
+			if (px0 < cx0) px0 = cx0;
+			if (py0 < cy0) py0 = cy0;
+			if (px1 > cx1) px1 = cx1;
+			if (py1 > cy1) py1 = cy1;
+			if (px0 < px1 && py0 < py1) {
+				obs[n].x = (int16_t)px0;
+				obs[n].y = (int16_t)py0;
+				obs[n].w = (uint16_t)(px1 - px0);
+				obs[n].h = (uint16_t)(py1 - py0);
+				n++;
+			}
+		}
+	}
+	while (cur && cur->parent && n < max_obs) {
+		const SWin *sib;
+		for (sib = cur->next_sib; sib && n < max_obs; sib = sib->next_sib) {
+			int px0, py0, px1, py1, bw;
+			if (!sib->mapped)
+				continue;
+			win_abs_origin(sib, &px0, &py0);
+			bw = (int)sib->border_width;
+			px1 = px0 + (int)sib->width + bw;
+			py1 = py0 + (int)sib->height + bw;
+			px0 -= bw;
+			py0 -= bw;
+			if (px0 < cx0) px0 = cx0;
+			if (py0 < cy0) py0 = cy0;
+			if (px1 > cx1) px1 = cx1;
+			if (py1 > cy1) py1 = cy1;
+			if (px0 < px1 && py0 < py1) {
+				obs[n].x = (int16_t)px0;
+				obs[n].y = (int16_t)py0;
+				obs[n].w = (uint16_t)(px1 - px0);
+				obs[n].h = (uint16_t)(py1 - py0);
+				n++;
+			}
+		}
+		cur = cur->parent;
+	}
+	return n;
+}
+
+static int win_rect_obscured(const SWin *w, int rx0, int ry0, int rx1, int ry1, int inc_inf)
+{
+	const SWin *cur = w;
+	if (rx0 >= rx1 || ry0 >= ry1)
+		return 0;
+	if (!inc_inf) {
+		const SWin *ch;
+		for (ch = w->first_child; ch; ch = ch->next_sib) {
+			int px0, py0, px1, py1, bw;
+			if (!ch->mapped)
+				continue;
+			win_abs_origin(ch, &px0, &py0);
+			bw = (int)ch->border_width;
+			px1 = px0 + (int)ch->width + bw;
+			py1 = py0 + (int)ch->height + bw;
+			px0 -= bw;
+			py0 -= bw;
+			if (px0 < rx1 && px1 > rx0 && py0 < ry1 && py1 > ry0)
+				return 1;
+		}
+	}
+	while (cur && cur->parent) {
+		const SWin *sib;
+		for (sib = cur->next_sib; sib; sib = sib->next_sib) {
+			int px0, py0, px1, py1, bw;
+			if (!sib->mapped)
+				continue;
+			win_abs_origin(sib, &px0, &py0);
+			bw = (int)sib->border_width;
+			px1 = px0 + (int)sib->width + bw;
+			py1 = py0 + (int)sib->height + bw;
+			px0 -= bw;
+			py0 -= bw;
+			if (px0 < rx1 && px1 > rx0 && py0 < ry1 && py1 > ry0)
+				return 1;
+		}
+		cur = cur->parent;
+	}
+	return 0;
+}
+
 static void win_recalc_mask(SWin *w)
 {
 	uint32_t m = 0;
@@ -747,6 +859,7 @@ static void close_client(int ci);
 int  xfbdev_write_all(int fd, const void *buf, size_t len) { return write_all_nb(fd, buf, len); }
 void xfbdev_close_client(int ci) { close_client(ci); }
 void xfbdev_request_shutdown(void) { g_running = 0; }
+Atom xfbdev_intern_atom(const char *name, size_t len, int only_if_exists) { return intern_atom(name, len, only_if_exists); }
 
 SWin *xfbdev_find_win(Window wid) { return find_win(wid); }
 SPixmap *xfbdev_find_pixmap(Pixmap pid) { return find_pixmap(pid); }
@@ -823,7 +936,7 @@ static void send_client_pkt(int cli, const void *pkt32)
 		/* Fill sequenceNumber on events/errors/replies */
 		wr16(buf + 2, c->seq);
 		if (write_all_nb(c->fd, buf, 32) != 0)
-			c->active = 0;
+			close_client(cli);
 	}
 }
 
@@ -845,7 +958,7 @@ static void send_error_pkt(int ci, uint8_t err_code, uint32_t bad_val,
 	wr16(buf + 8, minor_op);
 	buf[10] = major_op;
 	if (write_all_nb(c->fd, buf, 32) != 0)
-		c->active = 0;
+		close_client(ci);
 }
 
 static void send_event_masked(SWin *w, uint32_t mask, const xEvent *ev)
@@ -1102,6 +1215,59 @@ void xfbdev_drawable_put_argb(Drawable d, int x, int y, uint32_t argb)
 	}
 }
 
+static void fb_fill_span_raw(int sx, int sy, int len, uint32_t color)
+{
+	if (len <= 0 || sy < 0 || sy >= g_scr_h || !g_fb_ptr)
+		return;
+	if (sx < 0) {
+		len += sx;
+		sx = 0;
+	}
+	if (sx + len > g_scr_w)
+		len = g_scr_w - sx;
+	if (len <= 0)
+		return;
+	if (g_scr_bpp == 8) {
+		memset(g_fb_ptr + (uint32_t)sy * g_scr_pitch + (uint32_t)sx,
+		    (int)(color & 0xffu), (size_t)len);
+	} else if (g_scr_bpp == 32) {
+		volatile uint32_t *row = (volatile uint32_t *)(g_fb_ptr + (uint32_t)sy * g_scr_pitch) + sx;
+		int i;
+		for (i = 0; i < len; i++)
+			row[i] = color;
+	} else {
+		volatile uint16_t *row = (volatile uint16_t *)(g_fb_ptr + (uint32_t)sy * g_scr_pitch) + sx;
+		uint16_t c16 = (uint16_t)color;
+		int i;
+		for (i = 0; i < len; i++)
+			row[i] = c16;
+	}
+}
+
+static void fb_fill_rect_unclipped(int rx0, int ry0, int rx1, int ry1, uint32_t color)
+{
+	int w = rx1 - rx0;
+	int h = ry1 - ry0;
+	int sy;
+
+	if (w <= 0 || h <= 0)
+		return;
+#if !defined(__linux__)
+	if (!g_mock_mode && (w * h) >= 256) {
+		struct pano_fb_fill fl;
+		fl.x = (uint16_t)rx0;
+		fl.y = (uint16_t)ry0;
+		fl.w = (uint16_t)w;
+		fl.h = (uint16_t)h;
+		fl.color = color;
+		if (ioctl(g_fb_fd, FBIO_BLIT_FILL, &fl) == 0)
+			return;
+	}
+#endif
+	for (sy = ry0; sy < ry1; sy++)
+		fb_fill_span_raw(rx0, sy, w, color);
+}
+
 static void fill_rect_target(SWin *w, SPixmap *pm, const SGC *gc,
     int x, int y, int rw, int rh, uint32_t color)
 {
@@ -1136,19 +1302,108 @@ static void fill_rect_target(SWin *w, SPixmap *pm, const SGC *gc,
 		if (rx0 >= rx1 || ry0 >= ry1)
 			return;
 
-#if !defined(__linux__)
-		if (!g_mock_mode && rop == GXcopy && (unobs || inc_inf) &&
-		    (!gc || gc->nclip_rects == 0)) {
-			struct pano_fb_fill fl;
-			fl.x = (uint16_t)rx0;
-			fl.y = (uint16_t)ry0;
-			fl.w = (uint16_t)(rx1 - rx0);
-			fl.h = (uint16_t)(ry1 - ry0);
-			fl.color = color;
-			if (ioctl(g_fb_fd, FBIO_BLIT_FILL, &fl) == 0)
+		if (rop == GXcopy && (!gc || gc->nclip_rects == 0)) {
+			SRect obs[MAX_WINDOWS];
+			int nobs = unobs ? 0 :
+			    collect_obscuring_rects(w, rx0, ry0, rx1, ry1, inc_inf, obs, MAX_WINDOWS);
+			if (nobs == 0) {
+				fb_fill_rect_unclipped(rx0, ry0, rx1, ry1, color);
 				return;
+			}
+			{
+				SRect vis[64], next[64];
+				int nvis = 1, nnext, k, j, overflow = 0;
+				vis[0].x = (int16_t)rx0;
+				vis[0].y = (int16_t)ry0;
+				vis[0].w = (uint16_t)(rx1 - rx0);
+				vis[0].h = (uint16_t)(ry1 - ry0);
+
+				for (k = 0; k < nobs && !overflow; k++) {
+					int ox0 = obs[k].x, oy0 = obs[k].y;
+					int ox1 = ox0 + (int)obs[k].w, oy1 = oy0 + (int)obs[k].h;
+					nnext = 0;
+					for (j = 0; j < nvis; j++) {
+						int vx0 = vis[j].x, vy0 = vis[j].y;
+						int vx1 = vx0 + (int)vis[j].w, vy1 = vy0 + (int)vis[j].h;
+						int ix0, iy0, ix1, iy1;
+						if (ox0 >= vx1 || ox1 <= vx0 || oy0 >= vy1 || oy1 <= vy0) {
+							if (nnext >= 64) { overflow = 1; break; }
+							next[nnext++] = vis[j];
+							continue;
+						}
+						ix0 = (ox0 > vx0) ? ox0 : vx0;
+						iy0 = (oy0 > vy0) ? oy0 : vy0;
+						ix1 = (ox1 < vx1) ? ox1 : vx1;
+						iy1 = (oy1 < vy1) ? oy1 : vy1;
+						if (iy0 > vy0) {
+							if (nnext >= 64) { overflow = 1; break; }
+							next[nnext].x = (int16_t)vx0; next[nnext].y = (int16_t)vy0;
+							next[nnext].w = (uint16_t)(vx1 - vx0); next[nnext].h = (uint16_t)(iy0 - vy0);
+							nnext++;
+						}
+						if (iy1 < vy1) {
+							if (nnext >= 64) { overflow = 1; break; }
+							next[nnext].x = (int16_t)vx0; next[nnext].y = (int16_t)iy1;
+							next[nnext].w = (uint16_t)(vx1 - vx0); next[nnext].h = (uint16_t)(vy1 - iy1);
+							nnext++;
+						}
+						if (ix0 > vx0) {
+							if (nnext >= 64) { overflow = 1; break; }
+							next[nnext].x = (int16_t)vx0; next[nnext].y = (int16_t)iy0;
+							next[nnext].w = (uint16_t)(ix0 - vx0); next[nnext].h = (uint16_t)(iy1 - iy0);
+							nnext++;
+						}
+						if (ix1 < vx1) {
+							if (nnext >= 64) { overflow = 1; break; }
+							next[nnext].x = (int16_t)ix1; next[nnext].y = (int16_t)iy0;
+							next[nnext].w = (uint16_t)(vx1 - ix1); next[nnext].h = (uint16_t)(iy1 - iy0);
+							nnext++;
+						}
+					}
+					if (!overflow) {
+						memcpy(vis, next, (size_t)nnext * sizeof(SRect));
+						nvis = nnext;
+					}
+				}
+				if (!overflow) {
+					for (j = 0; j < nvis; j++) {
+						fb_fill_rect_unclipped(vis[j].x, vis[j].y,
+						    vis[j].x + (int)vis[j].w, vis[j].y + (int)vis[j].h, color);
+					}
+					return;
+				}
+			}
+			{
+				int sy;
+				for (sy = ry0; sy < ry1; sy++) {
+					int sx = rx0;
+					while (sx < rx1) {
+						int next_x = rx1, skipped = 0;
+						int k;
+						for (k = 0; k < nobs; k++) {
+							int ox0 = obs[k].x, oy0 = obs[k].y;
+							int ox1 = ox0 + (int)obs[k].w, oy1 = oy0 + (int)obs[k].h;
+							if (sy < oy0 || sy >= oy1)
+								continue;
+							if (ox0 <= sx && ox1 > sx) {
+								sx = ox1;
+								skipped = 1;
+								break;
+							}
+							if (ox0 > sx && ox0 < next_x)
+								next_x = ox0;
+						}
+						if (skipped)
+							continue;
+						if (next_x > sx)
+							fb_fill_span_raw(sx, sy, next_x - sx, color);
+						sx = next_x;
+					}
+				}
+				return;
+			}
 		}
-#endif
+
 		{
 			int sy, sx;
 			for (sy = ry0; sy < ry1; sy++) {
@@ -1167,12 +1422,69 @@ static void fill_rect_target(SWin *w, SPixmap *pm, const SGC *gc,
 	}
 }
 
+void xfbdev_fill_rect(Drawable d, int x, int y, int rw, int rh, uint32_t color)
+{
+	SWin *w = find_win(d);
+	if (w) {
+		fill_rect_target(w, NULL, NULL, x, y, rw, rh, color);
+		return;
+	}
+	{
+		SPixmap *pm = find_pixmap(d);
+		if (pm)
+			fill_rect_target(NULL, pm, NULL, x, y, rw, rh, color);
+	}
+}
+
 static void draw_line_target(SWin *w, SPixmap *pm, const SGC *gc,
     int x0, int y0, int x1, int y1, uint32_t color)
 {
-	int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-	int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-	int err = dx + dy, e2;
+	int dx, sx, dy, sy, err, e2;
+
+	if (w && !pm && (!gc || (gc->func == GXcopy && gc->nclip_rects == 0))) {
+		if (y0 == y1) {
+			int xlo = (x0 < x1) ? x0 : x1;
+			fill_rect_target(w, NULL, gc, xlo, y0, abs(x1 - x0) + 1, 1, color);
+			return;
+		}
+		if (x0 == x1) {
+			int ylo = (y0 < y1) ? y0 : y1;
+			fill_rect_target(w, NULL, gc, x0, ylo, 1, abs(y1 - y0) + 1, color);
+			return;
+		}
+	}
+
+	dx = abs(x1 - x0); sx = x0 < x1 ? 1 : -1;
+	dy = -abs(y1 - y0); sy = y0 < y1 ? 1 : -1;
+	err = dx + dy;
+
+	if (w && !pm) {
+		int ax, ay, cx0, cy0, cx1, cy1, unobs = 0;
+		uint8_t rop = gc ? gc->func : GXcopy;
+		int inc_inf = gc ? (gc->subwindow_mode == IncludeInferiors) : 0;
+		if (!win_visible_clip(w, &cx0, &cy0, &cx1, &cy1, &unobs))
+			return;
+		win_abs_origin(w, &ax, &ay);
+		for (;;) {
+			if (gc_point_clipped(gc, x0, y0)) {
+				int px = ax + x0, py = ay + y0;
+				if (px >= cx0 && py >= cy0 && px < cx1 && py < cy1 &&
+				    (unobs || !point_obscured_in_win(w, px, py, inc_inf))) {
+					if (rop == GXcopy)
+						fb_put_pixel_raw(px, py, color);
+					else
+						fb_put_pixel_raw(px, py, apply_gc_rop(rop, color, fb_get_pixel_raw(px, py)));
+				}
+			}
+			if (x0 == x1 && y0 == y1)
+				break;
+			e2 = 2 * err;
+			if (e2 >= dy) { err += dy; x0 += sx; }
+			if (e2 <= dx) { err += dx; y0 += sy; }
+		}
+		return;
+	}
+
 	for (;;) {
 		draw_pixel_target(w, pm, gc, x0, y0, color);
 		if (x0 == x1 && y0 == y1)
@@ -1547,43 +1859,53 @@ static void poll_kbd_input(void)
 	}
 }
 
+static void flush_ptr_motion(int *dirty_move, int *last_sent_x, int *last_sent_y)
+{
+	if (!*dirty_move)
+		return;
+	*dirty_move = 0;
+	if (g_ptr_x < 0) g_ptr_x = 0;
+	if (g_ptr_y < 0) g_ptr_y = 0;
+	if (g_ptr_x >= g_scr_w) g_ptr_x = g_scr_w - 1;
+	if (g_ptr_y >= g_scr_h) g_ptr_y = g_scr_h - 1;
+	if (g_ptr_x != *last_sent_x || g_ptr_y != *last_sent_y) {
+		struct pano_fb_cursor_pos cp;
+		cp.x = (int16_t)g_ptr_x;
+		cp.y = (int16_t)g_ptr_y;
+		cp.enable = 1;
+		(void)ioctl(g_fb_fd, FBIO_CURSOR_MOVE, &cp);
+		*last_sent_x = g_ptr_x;
+		*last_sent_y = g_ptr_y;
+		deliver_pointer_event(MotionNotify, 0, g_ptr_x, g_ptr_y,
+		    g_ptr_mods | g_kbd_mods);
+	}
+}
+
 static void poll_mouse_input(void)
 {
 	struct ums_event mev;
 	static uint8_t prev_btn = 0;
+	int dirty_move = 0;
+	int last_sent_x = g_ptr_x, last_sent_y = g_ptr_y;
+
 	while (g_mouse_fd >= 0 && read(g_mouse_fd, &mev, sizeof(mev)) == (ssize_t)sizeof(mev)) {
 		uint8_t changed;
 		int b;
-		int old_x = g_ptr_x, old_y = g_ptr_y;
-		int moved = 0;
 #ifdef UMS_FLAG_ABS
 		if (mev.flags & UMS_FLAG_ABS) {
 			g_ptr_x = mev.dx;
 			g_ptr_y = mev.dy;
-			moved = 1;
+			dirty_move = 1;
 		} else
 #endif
 		if (mev.dx != 0 || mev.dy != 0) {
 			g_ptr_x += mev.dx;
 			g_ptr_y += mev.dy;
-			moved = 1;
-		}
-		if (moved) {
-			struct pano_fb_cursor_pos cp;
-			if (g_ptr_x < 0) g_ptr_x = 0;
-			if (g_ptr_y < 0) g_ptr_y = 0;
-			if (g_ptr_x >= g_scr_w) g_ptr_x = g_scr_w - 1;
-			if (g_ptr_y >= g_scr_h) g_ptr_y = g_scr_h - 1;
-			if (g_ptr_x != old_x || g_ptr_y != old_y) {
-				cp.x = (int16_t)g_ptr_x;
-				cp.y = (int16_t)g_ptr_y;
-				cp.enable = 1;
-				(void)ioctl(g_fb_fd, FBIO_CURSOR_MOVE, &cp);
-				deliver_pointer_event(MotionNotify, 0, g_ptr_x, g_ptr_y,
-				    g_ptr_mods | g_kbd_mods);
-			}
+			dirty_move = 1;
 		}
 		changed = mev.buttons ^ prev_btn;
+		if (changed != 0 || mev.dz != 0)
+			flush_ptr_motion(&dirty_move, &last_sent_x, &last_sent_y);
 		for (b = 0; b < 3; b++) {
 			if (changed & (1u << b)) {
 				int down = (mev.buttons & (1u << b)) ? 1 : 0;
@@ -1610,6 +1932,7 @@ static void poll_mouse_input(void)
 			deliver_pointer_event(ButtonRelease, wbtn, g_ptr_x, g_ptr_y, g_ptr_mods | g_kbd_mods);
 		}
 	}
+	flush_ptr_motion(&dirty_move, &last_sent_x, &last_sent_y);
 }
 #endif
 
@@ -1667,8 +1990,9 @@ static void close_client(int ci)
 {
 	int i, active_after = 0;
 	SClient *c = &g_clients[ci];
-	if (!c->active)
+	if (!c->active || c->closing)
 		return;
+	c->closing = 1;
 	c->active = 0;
 	if (c->fd >= 0) {
 		close(c->fd);
@@ -1717,6 +2041,7 @@ static void close_client(int ci)
 	}
 	xfbdev_free_client_fonts_cursors(ci);
 	xfbdev_render_free_client(ci);
+	c->closing = 0;
 	repaint_tree(g_root);
 
 	for (i = 0; i < MAX_CLIENTS; i++) {
@@ -1999,9 +2324,21 @@ static void draw_font_glyphs16(SWin *w, SPixmap *pm, const SGC *gc,
 	}
 	if (w && !pm && g_scr_bpp == 8 && g_fb_ptr &&
 	    (!gc || (gc->func == GXcopy && gc->nclip_rects == 0)) &&
-	    win_visible_clip(w, &cx0, &cy0, &cx1, &cy1, &unobs) && unobs) {
+	    win_visible_clip(w, &cx0, &cy0, &cx1, &cy1, &unobs)) {
+		int inc_inf = gc ? (gc->subwindow_mode == IncludeInferiors) : 0;
 		win_abs_origin(w, &ax, &ay);
-		fast8 = 1;
+		if (unobs) {
+			fast8 = 1;
+		} else if (f) {
+			int bx0 = ax + x, by0 = ay + y - (int)f->ascent;
+			int bx1 = bx0 + total_w, by1 = ay + y + (int)f->descent;
+			if (bx0 < cx0) bx0 = cx0;
+			if (by0 < cy0) by0 = cy0;
+			if (bx1 > cx1) bx1 = cx1;
+			if (by1 > cy1) by1 = cy1;
+			if (!win_rect_obscured(w, bx0, by0, bx1, by1, inc_inf))
+				fast8 = 1;
+		}
 	}
 	for (i = 0; i < nchars; i++) {
 		const XFontGlyph *g = xfont_get_glyph(f, chars[i]);
@@ -2234,20 +2571,45 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 			send_event_masked(w->parent, SubstructureRedirectMask, &ev);
 			break;
 		}
-		w->x = (int16_t)nx;
-		w->y = (int16_t)ny;
-		w->width = (uint16_t)(nw > 0 ? nw : 1);
-		w->height = (uint16_t)(nh > 0 ? nh : 1);
-		w->border_width = (uint16_t)nbw;
-		if ((mask & CWStackMode) && w->parent) {
-			SWin *p = w->parent;
-			win_unlink(w);
-			if (sm == Below) win_link_bottom(w, p);
-			else win_link_top(w, p);
+		{
+			int geom_changed;
+			int stack_changed = 0;
+			int raised_only = 0;
+			nw = nw > 0 ? nw : 1;
+			nh = nh > 0 ? nh : 1;
+			geom_changed = (nx != (int)w->x || ny != (int)w->y ||
+			    nw != (int)w->width || nh != (int)w->height ||
+			    nbw != (int)w->border_width);
+			w->x = (int16_t)nx;
+			w->y = (int16_t)ny;
+			w->width = (uint16_t)nw;
+			w->height = (uint16_t)nh;
+			w->border_width = (uint16_t)nbw;
+			if ((mask & CWStackMode) && w->parent) {
+				SWin *p = w->parent;
+				if (sm == Below) {
+					if (w != p->first_child) {
+						win_unlink(w);
+						win_link_bottom(w, p);
+						stack_changed = 1;
+					}
+				} else {
+					if (w != p->last_child) {
+						win_unlink(w);
+						win_link_top(w, p);
+						stack_changed = 1;
+						raised_only = 1;
+					}
+				}
+			}
+			send_configure_notify(w);
+			if (win_is_viewable(w)) {
+				if (geom_changed || (stack_changed && !raised_only))
+					repaint_tree(g_root);
+				else if (stack_changed && raised_only)
+					repaint_tree(w);
+			}
 		}
-		send_configure_notify(w);
-		if (win_is_viewable(w))
-			repaint_tree(g_root);
 		break;
 	}
 
@@ -3002,23 +3364,42 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 		SGC *gc = find_gc(rd32(req + 8));
 		SWin *w = find_win(d);
 		SPixmap *pm = w ? NULL : find_pixmap(d);
-		if ((w || pm) && gc && len >= 24) {
-			int x = rds16(req + 12), y = rds16(req + 14);
-			int rw = rd16(req + 16), rh = rd16(req + 18);
-			int rx = rw / 2, ry = rh / 2;
-			int cx = x + rx, cy = y + ry;
-			int dy;
-			if (rx > 0 && ry > 0) {
+		if ((w || pm) && gc && len >= 24u) {
+			int narcs = (int)((len - 12u) / 12u);
+			int ai;
+			for (ai = 0; ai < narcs; ai++) {
+				const uint8_t *ap = req + 12u + (size_t)ai * 12u;
+				int x = rds16(ap + 0), y = rds16(ap + 2);
+				int rw = rd16(ap + 4), rh = rd16(ap + 6);
+				int rx = rw / 2, ry = rh / 2;
+				int cx = x + rx, cy = y + ry;
+				int dy, prev_dx = -1;
+				if (rx <= 0 || ry <= 0)
+					continue;
 				for (dy = -ry; dy <= ry; dy++) {
-					int32_t yy = dy * dy;
-					int32_t lim = (int32_t)rx * rx * ((int32_t)ry * ry - yy);
+					int64_t yy = (int64_t)dy * (int64_t)dy;
+					int64_t ry2 = (int64_t)ry * (int64_t)ry;
+					int64_t rx2 = (int64_t)rx * (int64_t)rx;
+					int64_t lim = rx2 * (ry2 - yy);
 					int dx = 0;
-					while ((int32_t)(dx + 1) * (dx + 1) * ry * ry <= lim) dx++;
+					while ((int64_t)(dx + 1) * (int64_t)(dx + 1) * ry2 <= lim)
+						dx++;
 					if (op == X_PolyFillArc) {
 						fill_rect_target(w, pm, gc, cx - dx, cy + dy, dx * 2 + 1, 1, gc->fg);
 					} else {
-						draw_pixel_target(w, pm, gc, cx - dx, cy + dy, gc->fg);
-						draw_pixel_target(w, pm, gc, cx + dx, cy + dy, gc->fg);
+						if (prev_dx >= 0 && prev_dx > dx + 1) {
+							int span = prev_dx - dx;
+							fill_rect_target(w, pm, gc, cx - prev_dx + 1, cy + dy, span, 1, gc->fg);
+							fill_rect_target(w, pm, gc, cx + dx, cy + dy, span, 1, gc->fg);
+						} else if (prev_dx >= 0 && dx > prev_dx + 1) {
+							int span = dx - prev_dx;
+							fill_rect_target(w, pm, gc, cx - dx, cy + dy, span, 1, gc->fg);
+							fill_rect_target(w, pm, gc, cx + prev_dx, cy + dy, span, 1, gc->fg);
+						} else {
+							draw_pixel_target(w, pm, gc, cx - dx, cy + dy, gc->fg);
+							draw_pixel_target(w, pm, gc, cx + dx, cy + dy, gc->fg);
+						}
+						prev_dx = dx;
 					}
 				}
 			}
@@ -3738,6 +4119,19 @@ int main(int argc, char **argv)
 		if (select(maxfd + 1, &rfds, NULL, NULL, &tv) < 0) {
 			if (errno == EINTR)
 				continue;
+			if (errno == EBADF) {
+				for (i = 0; i < MAX_CLIENTS; i++) {
+					if (g_clients[i].active &&
+					    (g_clients[i].fd < 0 || fcntl(g_clients[i].fd, F_GETFL) < 0))
+						close_client(i);
+				}
+				if (g_kbd_fd >= 0 && fcntl(g_kbd_fd, F_GETFL) < 0)
+					g_kbd_fd = -1;
+				if (g_mouse_fd >= 0 && fcntl(g_mouse_fd, F_GETFL) < 0)
+					g_mouse_fd = -1;
+				continue;
+			}
+			perror("Xfbdev: select");
 			break;
 		}
 		if (g_un_listen >= 0 && FD_ISSET(g_un_listen, &rfds))
@@ -3761,6 +4155,8 @@ int main(int argc, char **argv)
 		xdmcp_client_tick();
 	}
 
+	if (g_exit_sig != 0)
+		fprintf(stderr, "Xfbdev: exiting on signal %d\n", (int)g_exit_sig);
 	xdmcp_client_shutdown();
 	for (i = 0; i < MAX_CLIENTS; i++)
 		close_client(i);
