@@ -135,6 +135,10 @@ swapinit()
         bdevvp(swdevt[0].sw_dev, &swdevt[0].sw_vp))
         panic("swapvp");
 #endif
+    if (swapdev_vp == NULL && swapdev != NODEV) {
+        if (bdevvp(swapdev, &swapdev_vp) != 0)
+            panic("swapinit swapdev_vp");
+    }
     if (nswap == 0)
         printf("WARNING: no swap space found\n");
     else {

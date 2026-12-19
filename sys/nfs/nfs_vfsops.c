@@ -389,6 +389,9 @@ nfs_mountroot()
                 swdevt[i].sw_nblks/2);
         } else
             printf("using %d kbyte.\n",swdevt[i].sw_nblks/2);
+    } else if (swapdev_vp == NULL && swapdev != NODEV) {
+        if ((error = bdevvp(swapdev, &swapdev_vp)) != 0)
+            printf("nfs_mountroot: bdevvp(swapdev): %d\n", error);
     }
 
     /*
