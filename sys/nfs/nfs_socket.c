@@ -202,7 +202,7 @@ nfs_connect(nmp, rep)
     struct nfsreq *rep;
 {
     register struct socket *so;
-    int s, error, rcvreserve, sndreserve;
+    int s, error, rcvreserve, sndreserve, rsize_max;
     struct sockaddr *saddr;
     struct sockaddr_in *sin;
     struct mbuf *m;
@@ -282,12 +282,13 @@ nfs_connect(nmp, rep)
         so->so_rcv.sb_timeo = 0;
         so->so_snd.sb_timeo = 0;
     }
+    rsize_max = max(nmp->nm_rsize, nmp->nm_readdirsize);
     if (nmp->nm_sotype == SOCK_DGRAM) {
         sndreserve = nmp->nm_wsize + NFS_MAXPKTHDR;
-        rcvreserve = nmp->nm_rsize + NFS_MAXPKTHDR;
+        rcvreserve = (rsize_max + NFS_MAXPKTHDR) * 2;
     } else if (nmp->nm_sotype == SOCK_SEQPACKET) {
         sndreserve = (nmp->nm_wsize + NFS_MAXPKTHDR) * 2;
-        rcvreserve = (nmp->nm_rsize + NFS_MAXPKTHDR) * 2;
+        rcvreserve = (rsize_max + NFS_MAXPKTHDR) * 2;
     } else {
         if (nmp->nm_sotype != SOCK_STREAM)
             panic("nfscon sotype");
@@ -305,7 +306,7 @@ nfs_connect(nmp, rep)
         }
         sndreserve = (nmp->nm_wsize + NFS_MAXPKTHDR + sizeof (u_long))
                 * 2;
-        rcvreserve = (nmp->nm_rsize + NFS_MAXPKTHDR + sizeof (u_long))
+        rcvreserve = (rsize_max + NFS_MAXPKTHDR + sizeof (u_long))
                 * 2;
     }
     error = soreserve(so, sndreserve, rcvreserve);

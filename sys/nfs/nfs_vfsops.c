@@ -50,6 +50,7 @@
 #include <sys/socket.h>
 #include <sys/socketvar.h>
 #include <sys/systm.h>
+#include <ufs/ufs/dir.h>
 
 #include <net/if.h>
 #include <net/route.h>
@@ -225,10 +226,10 @@ nfs_fsinfo(nmp, vp, cred, p)
         }
         pref = fxdr_unsigned(u_long, fsp->fs_dtpref);
         if (pref < nmp->nm_readdirsize)
-            nmp->nm_readdirsize = (pref + NFS_DIRBLKSIZ - 1) &
-                ~(NFS_DIRBLKSIZ - 1);
+            nmp->nm_readdirsize = (pref + DIRBLKSIZ - 1) &
+                ~(DIRBLKSIZ - 1);
         if (max < nmp->nm_readdirsize) {
-            nmp->nm_readdirsize = max & ~(NFS_DIRBLKSIZ - 1);
+            nmp->nm_readdirsize = max & ~(DIRBLKSIZ - 1);
             if (nmp->nm_readdirsize == 0)
                 nmp->nm_readdirsize = max;
         }
@@ -647,10 +648,10 @@ mountnfs(argp, mp, nam, pth, hst, vpp)
 
     if ((argp->flags & NFSMNT_READDIRSIZE) && argp->readdirsize > 0) {
         nmp->nm_readdirsize = argp->readdirsize;
-        /* Round down to multiple of blocksize */
-        nmp->nm_readdirsize &= ~(NFS_DIRBLKSIZ - 1);
-        if (nmp->nm_readdirsize < NFS_DIRBLKSIZ)
-            nmp->nm_readdirsize = NFS_DIRBLKSIZ;
+        /* Round down to multiple of DIRBLKSIZ */
+        nmp->nm_readdirsize &= ~(DIRBLKSIZ - 1);
+        if (nmp->nm_readdirsize < DIRBLKSIZ)
+            nmp->nm_readdirsize = DIRBLKSIZ;
     }
     if (nmp->nm_readdirsize > maxio)
         nmp->nm_readdirsize = maxio;
