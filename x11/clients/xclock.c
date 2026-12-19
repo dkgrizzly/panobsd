@@ -103,10 +103,14 @@ int main(int argc, char **argv)
 	for (;;) {
 		fd_set rfds;
 		struct timeval tv;
+		int pend;
 
-		while (XPending(g_dpy) > 0) {
+		while ((pend = XPending(g_dpy)) > 0) {
 			XEvent ev;
-			XNextEvent(g_dpy, &ev);
+			if (XNextEvent(g_dpy, &ev) != 0) {
+				XCloseDisplay(g_dpy);
+				return 0;
+			}
 			if (ev.type == Expose) draw_clock();
 			else if (ev.type == ConfigureNotify) {
 				g_w = ev.xconfigure.width;
@@ -116,6 +120,10 @@ int main(int argc, char **argv)
 				XCloseDisplay(g_dpy);
 				return 0;
 			}
+		}
+		if (pend < 0) {
+			XCloseDisplay(g_dpy);
+			return 0;
 		}
 		XFlush(g_dpy);
 		FD_ZERO(&rfds);

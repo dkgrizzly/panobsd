@@ -392,9 +392,10 @@ int main(int argc, char **argv)
 	for (;;) {
 		fd_set rfds;
 		int maxfd = (xfd > g_pty_fd) ? xfd : g_pty_fd;
+		int pend;
 		struct timeval tv;
 
-		while (XPending(g_dpy) > 0) {
+		while ((pend = XPending(g_dpy)) > 0) {
 			XEvent ev;
 			if (XNextEvent(g_dpy, &ev) != 0)
 				goto done;
@@ -432,6 +433,8 @@ int main(int argc, char **argv)
 				goto done;
 			}
 		}
+		if (pend < 0)
+			goto done;
 		XFlush(g_dpy);
 
 		FD_ZERO(&rfds);

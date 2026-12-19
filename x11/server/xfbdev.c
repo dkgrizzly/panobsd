@@ -441,11 +441,15 @@ static int init_display_and_input(void)
 		if (g_kbd_fd >= 0) {
 			int raw = UKBD_MODE_RAW;
 			(void)ioctl(g_kbd_fd, UKBDIOC_SETMODE, &raw);
+		} else {
+			perror("Xfbdev: open /dev/ukbd0");
 		}
 		g_mouse_fd = open("/dev/ums0", O_RDONLY | O_NONBLOCK);
 		if (g_mouse_fd >= 0) {
 			int evp = UMS_PROTO_EVENT;
 			(void)ioctl(g_mouse_fd, UMSIOC_SETPROTO, &evp);
+		} else {
+			perror("Xfbdev: open /dev/ums0");
 		}
 		return 0;
 	}
@@ -2670,21 +2674,27 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 
 	case X_GetAtomName: {
 		Atom a = rd32(req + 4);
-		const char *s = (a > 0 && a < (Atom)g_natoms && g_atoms[a]) ? g_atoms[a] : "";
-		size_t n = strlen(s);
-		size_t pad = PAD4(n);
-		uint8_t *buf = (uint8_t *)calloc(1, pad ? pad : 1u);
-		memset(rep, 0, sizeof(rep));
-		rep[0] = 1;
-		wr32(rep + 4, (uint32_t)(pad / 4u));
-		wr16(rep + 8, (uint16_t)n);
-		send_client_pkt(ci, rep);
-		if (pad > 0 && buf && c->active) {
-			memcpy(buf, s, n);
-			if (write_all_nb(c->fd, buf, pad) != 0)
-				close_client(ci);
+		if (a == 0 || a >= (Atom)g_natoms || !g_atoms[a]) {
+			send_error_pkt(ci, BadAtom, (uint32_t)a, 0, X_GetAtomName);
+			break;
 		}
-		free(buf);
+		{
+			const char *s = g_atoms[a];
+			size_t n = strlen(s);
+			size_t pad = PAD4(n);
+			uint8_t *buf = (uint8_t *)calloc(1, pad ? pad : 1u);
+			memset(rep, 0, sizeof(rep));
+			rep[0] = 1;
+			wr32(rep + 4, (uint32_t)(pad / 4u));
+			wr16(rep + 8, (uint16_t)n);
+			send_client_pkt(ci, rep);
+			if (pad > 0 && buf && c->active) {
+				memcpy(buf, s, n);
+				if (write_all_nb(c->fd, buf, pad) != 0)
+					close_client(ci);
+			}
+			free(buf);
+		}
 		break;
 	}
 
@@ -4125,10 +4135,14 @@ int main(int argc, char **argv)
 					    (g_clients[i].fd < 0 || fcntl(g_clients[i].fd, F_GETFL) < 0))
 						close_client(i);
 				}
-				if (g_kbd_fd >= 0 && fcntl(g_kbd_fd, F_GETFL) < 0)
+				if (g_kbd_fd >= 0 && fcntl(g_kbd_fd, F_GETFL) < 0) {
+					fprintf(stderr, "Xfbdev: EBADF cleared g_kbd_fd=%d\n", g_kbd_fd);
 					g_kbd_fd = -1;
-				if (g_mouse_fd >= 0 && fcntl(g_mouse_fd, F_GETFL) < 0)
+				}
+				if (g_mouse_fd >= 0 && fcntl(g_mouse_fd, F_GETFL) < 0) {
+					fprintf(stderr, "Xfbdev: EBADF cleared g_mouse_fd=%d\n", g_mouse_fd);
 					g_mouse_fd = -1;
+				}
 				continue;
 			}
 			perror("Xfbdev: select");
@@ -4162,8 +4176,12 @@ int main(int argc, char **argv)
 		close_client(i);
 	for (i = 1; i < g_natoms; i++)
 		free(g_atoms[i]);
-	free(g_root);
-	g_root = NULL;
+	if (g_root) {
+		for (i = 0; i < g_root->nprops; i++)
+			free(g_root->props[i].data);
+		free(g_root);
+		g_root = NULL;
+	}
 	xfbdev_render_reset_all();
 	xfbdev_shutdown_fonts_cursors();
 	shutdown_display_and_input();

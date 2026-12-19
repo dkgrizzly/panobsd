@@ -64,6 +64,7 @@ struct _XDisplay {
 	uint8_t  key_syms[256][2];
 	uint32_t key_table[256][2];
 	int      keymap_loaded;
+	int      io_err;
 };
 
 static int write_all(int fd, const uint8_t *buf, size_t len)
@@ -2059,6 +2060,8 @@ int XPending(Display *dpy)
 	struct timeval tv;
 	if (!dpy)
 		return 0;
+	if (dpy->io_err)
+		return -1;
 	flush_tx(dpy);
 	while (dpy->ev_cnt == 0) {
 		FD_ZERO(&rfds);
@@ -2067,8 +2070,10 @@ int XPending(Display *dpy)
 		tv.tv_usec = 0;
 		if (select(dpy->fd + 1, &rfds, NULL, NULL, &tv) <= 0)
 			break;
-		if (read_packet_and_dispatch(dpy, NULL, NULL, NULL, 0, 0) < 0)
-			break;
+		if (read_packet_and_dispatch(dpy, NULL, NULL, NULL, 0, 0) < 0) {
+			dpy->io_err = 1;
+			return -1;
+		}
 	}
 	return dpy->ev_cnt;
 }
