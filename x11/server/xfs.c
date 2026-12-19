@@ -145,7 +145,7 @@ static void handle_fs_req(int ci, const uint8_t *req, size_t len)
 {
 	XfsClient *c = &g_clients[ci];
 	uint8_t op = req[0];
-	uint8_t hdr[12];
+	uint8_t hdr[8];
 	c->seq++;
 	memset(hdr, 0, sizeof(hdr));
 	hdr[0] = FS_Reply;
@@ -153,13 +153,22 @@ static void handle_fs_req(int ci, const uint8_t *req, size_t len)
 
 	switch (op) {
 	case FS_Noop:
+	case FS_SetResolution:
 		break;
 
 	case FS_ListExtensions:
+	case FS_GetCatalogues: {
+		wr32(hdr + 4, 2);
+		(void)write_all(c->fd, hdr, 8);
+		break;
+	}
+
 	case FS_ListCatalogues: {
-		wr32(hdr + 4, 0);
-		wr32(hdr + 8, 3);
-		(void)write_all(c->fd, hdr, 12);
+		uint8_t pay[8];
+		memset(pay, 0, sizeof(pay));
+		wr32(hdr + 4, 4);
+		(void)write_all(c->fd, hdr, 8);
+		(void)write_all(c->fd, pay, sizeof(pay));
 		break;
 	}
 
@@ -191,11 +200,12 @@ static void handle_fs_req(int ci, const uint8_t *req, size_t len)
 			if (nl > 255u) nl = 255u;
 			slen += 1u + nl;
 		}
-		pad_len = (4u + slen + 3u) & ~3u;
-		extra = (uint8_t *)calloc(1, pad_len);
+		pad_len = (slen + 3u) & ~3u;
+		extra = (uint8_t *)calloc(1, 8u + pad_len);
 		if (extra) {
-			size_t pos = 4u;
-			wr32(extra, (uint32_t)lst.count);
+			size_t pos = 8u;
+			wr32(extra + 0, 0); /* following */
+			wr32(extra + 4, (uint32_t)lst.count);
 			for (i = 0; i < lst.count; i++) {
 				size_t nl = strlen(lst.names[i]);
 				if (nl > 255u) nl = 255u;
@@ -203,9 +213,9 @@ static void handle_fs_req(int ci, const uint8_t *req, size_t len)
 				memcpy(extra + pos, lst.names[i], nl);
 				pos += nl;
 			}
-			wr32(hdr + 8, (uint32_t)(3u + pad_len / 4u));
-			(void)write_all(c->fd, hdr, 12);
-			(void)write_all(c->fd, extra, pad_len);
+			wr32(hdr + 4, (uint32_t)(4u + pad_len / 4u));
+			(void)write_all(c->fd, hdr, 8);
+			(void)write_all(c->fd, extra, 8u + pad_len);
 			free(extra);
 		}
 		xfont_namelist_free(&lst);
@@ -214,15 +224,17 @@ static void handle_fs_req(int ci, const uint8_t *req, size_t len)
 
 	case FS_OpenBitmapFont: {
 		uint32_t fid = (len >= 8) ? rd32(req + 4) : 0u;
-		uint16_t nlen = (len >= 16) ? rd16(req + 14) : 0u;
+		uint8_t nlen = (len >= 17u) ? req[16] : 0u;
 		char name[256];
 		XFontObj *f;
 		int slot = -1, i;
 		uint8_t rep_pay[8];
 
-		if (16u + nlen > len || nlen == 0) { send_fs_error(ci, c->seq, 6); break; }
-		if (nlen >= sizeof(name)) nlen = sizeof(name) - 1u;
-		memcpy(name, req + 16, nlen);
+		if (len < 17u || 17u + (size_t)nlen > len || nlen == 0) {
+			send_fs_error(ci, c->seq, 6);
+			break;
+		}
+		memcpy(name, req + 17, nlen);
 		name[nlen] = '\0';
 
 		for (i = 0; i < XFS_MAX_FONTS; i++) {
@@ -238,9 +250,9 @@ static void handle_fs_req(int ci, const uint8_t *req, size_t len)
 		g_fonts[slot].obj = f;
 
 		memset(rep_pay, 0, sizeof(rep_pay));
-		wr32(rep_pay, 1); /* cached */
-		wr32(hdr + 8, 5); /* 3 + 2 dwords */
-		(void)write_all(c->fd, hdr, 12);
+		rep_pay[4] = 1; /* cachable */
+		wr32(hdr + 4, 4); /* 2 + 2 dwords */
+		(void)write_all(c->fd, hdr, 8);
 		(void)write_all(c->fd, rep_pay, sizeof(rep_pay));
 		break;
 	}
@@ -251,13 +263,14 @@ static void handle_fs_req(int ci, const uint8_t *req, size_t len)
 		uint8_t xinfo[40];
 		if (!fh || !fh->obj) { send_fs_error(ci, c->seq, 8); break; }
 		memset(xinfo, 0, sizeof(xinfo));
-		xinfo[13] = (uint8_t)fh->obj->first_char;
-		xinfo[15] = (uint8_t)fh->obj->last_char;
-		wr16(xinfo + 22, fh->obj->default_char);
-		wr16(xinfo + 32, (uint16_t)fh->obj->ascent);
-		wr16(xinfo + 34, (uint16_t)fh->obj->descent);
-		wr32(hdr + 8, 3u + sizeof(xinfo) / 4u);
-		(void)write_all(c->fd, hdr, 12);
+		xinfo[5] = (uint8_t)fh->obj->first_char;
+		xinfo[7] = (uint8_t)fh->obj->last_char;
+		xinfo[10] = 0;
+		xinfo[11] = (uint8_t)fh->obj->default_char;
+		wr16(xinfo + 36, (uint16_t)fh->obj->ascent);
+		wr16(xinfo + 38, (uint16_t)fh->obj->descent);
+		wr32(hdr + 4, 2u + sizeof(xinfo) / 4u);
+		(void)write_all(c->fd, hdr, 8);
 		(void)write_all(c->fd, xinfo, sizeof(xinfo));
 		break;
 	}
@@ -265,13 +278,19 @@ static void handle_fs_req(int ci, const uint8_t *req, size_t len)
 	case FS_QueryXExtents8: {
 		uint32_t fid = (len >= 8) ? rd32(req + 4) : 0u;
 		XfsFontHandle *fh = find_font_handle(ci, fid);
+		uint32_t num_ranges = (len >= 12u) ? rd32(req + 8) : 0u;
 		uint16_t c0, c1;
 		int n, i;
 		size_t pay_len;
 		uint8_t *pay;
-		if (!fh || !fh->obj || len < 10u) { send_fs_error(ci, c->seq, 8); break; }
-		c0 = (req[1] && req[8] <= req[9]) ? req[8] : fh->obj->first_char;
-		c1 = (req[1] && req[8] <= req[9]) ? req[9] : fh->obj->last_char;
+		if (!fh || !fh->obj || len < 12u) { send_fs_error(ci, c->seq, 8); break; }
+		if (req[1] && num_ranges >= 2u && len >= 14u && req[12] <= req[13]) {
+			c0 = req[12];
+			c1 = req[13];
+		} else {
+			c0 = fh->obj->first_char;
+			c1 = fh->obj->last_char;
+		}
 		if (c1 >= XFONT_MAX_GLYPHS) c1 = XFONT_MAX_GLYPHS - 1;
 		n = (c1 >= c0) ? (c1 - c0 + 1) : 0;
 		pay_len = 4u + (size_t)n * 12u;
@@ -290,8 +309,8 @@ static void handle_fs_req(int ci, const uint8_t *req, size_t len)
 				wr16(e + 10, g->attributes);
 			}
 		}
-		wr32(hdr + 8, (uint32_t)(3u + pay_len / 4u));
-		(void)write_all(c->fd, hdr, 12);
+		wr32(hdr + 4, (uint32_t)(2u + pay_len / 4u));
+		(void)write_all(c->fd, hdr, 8);
 		(void)write_all(c->fd, pay, pay_len);
 		free(pay);
 		break;
@@ -300,13 +319,19 @@ static void handle_fs_req(int ci, const uint8_t *req, size_t len)
 	case FS_QueryXBitmaps8: {
 		uint32_t fid = (len >= 8) ? rd32(req + 4) : 0u;
 		XfsFontHandle *fh = find_font_handle(ci, fid);
+		uint32_t num_ranges = (len >= 16u) ? rd32(req + 12) : 0u;
 		uint16_t c0, c1;
 		int n, i;
 		size_t total_bmp = 0, pay_len, cur_off = 0;
 		uint8_t *pay;
-		if (!fh || !fh->obj || len < 14u) { send_fs_error(ci, c->seq, 8); break; }
-		c0 = (req[1] && req[12] <= req[13]) ? req[12] : fh->obj->first_char;
-		c1 = (req[1] && req[12] <= req[13]) ? req[13] : fh->obj->last_char;
+		if (!fh || !fh->obj || len < 16u) { send_fs_error(ci, c->seq, 8); break; }
+		if (req[1] && num_ranges >= 2u && len >= 18u && req[16] <= req[17]) {
+			c0 = req[16];
+			c1 = req[17];
+		} else {
+			c0 = fh->obj->first_char;
+			c1 = fh->obj->last_char;
+		}
 		if (c1 >= XFONT_MAX_GLYPHS) c1 = XFONT_MAX_GLYPHS - 1;
 		n = (c1 >= c0) ? (c1 - c0 + 1) : 0;
 		for (i = 0; i < n; i++) {
@@ -314,24 +339,25 @@ static void handle_fs_req(int ci, const uint8_t *req, size_t len)
 			if (g && g->bitmap)
 				total_bmp += (size_t)g->bmp_h * (size_t)g->stride;
 		}
-		pay_len = (8u + (size_t)n * 8u + total_bmp + 3u) & ~3u;
+		pay_len = (12u + (size_t)n * 8u + total_bmp + 3u) & ~3u;
 		pay = (uint8_t *)calloc(1, pay_len);
 		if (!pay) break;
-		wr32(pay + 0, (uint32_t)total_bmp);
-		wr32(pay + 4, (uint32_t)n);
+		wr32(pay + 0, 0); /* replies_hint */
+		wr32(pay + 4, (uint32_t)n); /* num_chars */
+		wr32(pay + 8, (uint32_t)total_bmp); /* nbytes */
 		for (i = 0; i < n; i++) {
 			const XFontGlyph *g = xfont_get_glyph(fh->obj, (uint16_t)(c0 + i));
-			uint8_t *oe = pay + 8u + (size_t)i * 8u;
+			uint8_t *oe = pay + 12u + (size_t)i * 8u;
 			size_t glen = (g && g->bitmap) ? ((size_t)g->bmp_h * (size_t)g->stride) : 0u;
 			wr32(oe + 0, (uint32_t)cur_off);
 			wr32(oe + 4, (uint32_t)glen);
 			if (glen > 0) {
-				memcpy(pay + 8u + (size_t)n * 8u + cur_off, g->bitmap, glen);
+				memcpy(pay + 12u + (size_t)n * 8u + cur_off, g->bitmap, glen);
 				cur_off += glen;
 			}
 		}
-		wr32(hdr + 8, (uint32_t)(3u + pay_len / 4u));
-		(void)write_all(c->fd, hdr, 12);
+		wr32(hdr + 4, (uint32_t)(2u + pay_len / 4u));
+		(void)write_all(c->fd, hdr, 8);
 		(void)write_all(c->fd, pay, pay_len);
 		free(pay);
 		break;
@@ -380,6 +406,7 @@ static void process_xfs_rx(int ci)
 			uint16_t auth_bytes;
 			size_t total;
 			uint8_t spref[12];
+			uint8_t acc[20];
 			if (c->rxlen < 8u)
 				break;
 			auth_bytes = rd16(c->rxbuf + 6);
@@ -392,7 +419,14 @@ static void process_xfs_rx(int ci)
 			memset(spref, 0, sizeof(spref));
 			wr16(spref + 2, FS_MAJOR_VERSION);
 			wr16(spref + 4, FS_MINOR_VERSION);
-			if (write_all(c->fd, spref, sizeof(spref)) != 0)
+			memset(acc, 0, sizeof(acc));
+			wr32(acc + 0, 5); /* 20 bytes */
+			wr16(acc + 4, 8192);
+			wr16(acc + 6, 7);
+			wr32(acc + 8, 1);
+			memcpy(acc + 12, "PanoBSD", 7);
+			if (write_all(c->fd, spref, sizeof(spref)) != 0 ||
+			    write_all(c->fd, acc, sizeof(acc)) != 0)
 				close_xfs_client(ci);
 		} else {
 			uint16_t words;

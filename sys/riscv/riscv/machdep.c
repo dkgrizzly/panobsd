@@ -106,6 +106,25 @@ struct sigframe {
     struct  sigcontext sf_sc;
 };
 
+static int
+bootargs_uses_non_md_root(const char *args)
+{
+    const char *p = args;
+    if (!p)
+        return 0;
+    while (*p) {
+        if ((p == args || p[-1] == ' ' || p[-1] == '\t') &&
+            p[0] == 'r' && p[1] == 'o' && p[2] == 'o' && p[3] == 't' && p[4] == '=') {
+            const char *v = p + 5;
+            if (v[0] == 'm' && v[1] == 'd')
+                return 0;
+            return (v[0] != '\0' && v[0] != ' ' && v[0] != '\t');
+        }
+        p++;
+    }
+    return 0;
+}
+
 void
 mach_init(unsigned bootinfo_phys, unsigned magic)
 {
@@ -127,6 +146,11 @@ mach_init(unsigned bootinfo_phys, unsigned magic)
         bzero(&bootinfo, sizeof(bootinfo));
         bootinfo.mem_base = DRAM_PHYS_BASE;
         bootinfo.mem_size = DRAM_PHYS_SIZE;
+    }
+
+    if (bootinfo_valid && bootargs_uses_non_md_root(bootinfo.bootargs)) {
+        bootinfo.ramdisk_phys = 0;
+        bootinfo.ramdisk_size = 0;
     }
 
     max_phys_end = PANOBOOT_LOAD_ADDR;
