@@ -155,6 +155,18 @@ static void manage_window(Window cw)
 	mw->h = (wa.height > 0) ? wa.height : 200;
 	mw->x = (wa.x > 0) ? wa.x : cascade;
 	mw->y = (wa.y > TITLE_H) ? wa.y : cascade;
+	{
+		int scr_w = DisplayWidth(g_dpy, 0);
+		int scr_h = DisplayHeight(g_dpy, 0);
+		if (mw->w > scr_w - 4) mw->w = scr_w - 4;
+		if (mw->h > scr_h - TITLE_H - 4) mw->h = scr_h - TITLE_H - 4;
+		if (mw->w < 64) mw->w = 64;
+		if (mw->h < 40) mw->h = 40;
+		if (mw->x + mw->w + 4 > scr_w) mw->x = scr_w - mw->w - 4;
+		if (mw->y + mw->h + TITLE_H + 4 > scr_h) mw->y = scr_h - mw->h - TITLE_H - 4;
+		if (mw->x < 0) mw->x = 0;
+		if (mw->y < 0) mw->y = 0;
+	}
 	cascade = (cascade + 28) % 240 + 30;
 
 	if (XFetchName(g_dpy, cw, &title) && title) {

@@ -600,7 +600,7 @@ module video_ctrl #(
                     8'h00: hrdata = {22'd0, h0_ctrl};
                     8'h01: hrdata = {15'd0, dual_cap_bit, h0_frame_cnt, 1'b0,
                                      vid0_clk_prog_busy, v0_lock_s[1],
-                                     irq_blit, blit_busy, h0_in_vbl, h0_overrun, h0_irq_vbl};
+                                     irq_blit, (blit_busy || blit_go_pulse), h0_in_vbl, h0_overrun, h0_irq_vbl};
                     8'h02: hrdata = h0_base_ext;
                     8'h03: hrdata = {16'd0, h0_fb_pitch};
                     8'h04: hrdata = {20'd0, enc_sda_sync[1], enc_scl_sync[1], ddc_sda_sync[1], ddc_scl_sync[1],
@@ -627,7 +627,7 @@ module video_ctrl #(
                     8'h4A: hrdata = (DUAL_HEAD != 0) ? {16'd0, vid1_clk_prog_m, vid1_clk_prog_d} : 32'd0;
 
                     // 2D Blitter: 0x200..0x21C
-                    8'h80: hrdata = {28'd0, blit_fmt8, blit_fmt, blit_op} | {31'd0, blit_busy};
+                    8'h80: hrdata = {28'd0, blit_fmt8, blit_fmt, blit_op} | {31'd0, (blit_busy || blit_go_pulse)};
                     8'h81: hrdata = bl_dst_ext;
                     8'h82: hrdata = bl_src_ext;
                     8'h83: hrdata = {16'd0, blit_pitch};

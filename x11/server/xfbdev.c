@@ -177,8 +177,8 @@ static int write_all_nb(int fd, const void *buf, size_t len)
 				struct timeval tv;
 				FD_ZERO(&wfds);
 				FD_SET(fd, &wfds);
-				tv.tv_sec = 5;
-				tv.tv_usec = 0;
+				tv.tv_sec = 0;
+				tv.tv_usec = 250000;
 				if (select(fd + 1, NULL, &wfds, NULL, &tv) <= 0)
 					return -1;
 				continue;
@@ -945,12 +945,12 @@ static void fb_put_pixel_raw(int x, int y, uint32_t px)
 	if (x < 0 || y < 0 || x >= g_scr_w || y >= g_scr_h)
 		return;
 	if (g_scr_bpp == 32) {
-		uint32_t *row = (uint32_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
+		volatile uint32_t *row = (volatile uint32_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
 		row[x] = px;
 	} else if (g_scr_bpp == 8) {
-		g_fb_ptr[(uint32_t)y * g_scr_pitch + (uint32_t)x] = (uint8_t)px;
+		((volatile uint8_t *)g_fb_ptr)[(uint32_t)y * g_scr_pitch + (uint32_t)x] = (uint8_t)px;
 	} else {
-		uint16_t *row = (uint16_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
+		volatile uint16_t *row = (volatile uint16_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
 		row[x] = (uint16_t)px;
 	}
 }
@@ -960,12 +960,12 @@ static uint32_t fb_get_pixel_raw(int x, int y)
 	if (x < 0 || y < 0 || x >= g_scr_w || y >= g_scr_h)
 		return 0;
 	if (g_scr_bpp == 32) {
-		const uint32_t *row = (const uint32_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
+		volatile const uint32_t *row = (volatile const uint32_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
 		return row[x];
 	} else if (g_scr_bpp == 8) {
-		return g_fb_ptr[(uint32_t)y * g_scr_pitch + (uint32_t)x];
+		return ((volatile const uint8_t *)g_fb_ptr)[(uint32_t)y * g_scr_pitch + (uint32_t)x];
 	} else {
-		const uint16_t *row = (const uint16_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
+		volatile const uint16_t *row = (volatile const uint16_t *)(g_fb_ptr + (uint32_t)y * g_scr_pitch);
 		return row[x];
 	}
 }
@@ -1271,13 +1271,7 @@ static void copy_area_target(SWin *sw, SPixmap *spm, SWin *dw, SPixmap *dpm, con
 		for (c = (xdir > 0 ? 0 : w - 1); (xdir > 0 ? c < w : c >= 0); c += xdir) {
 			uint32_t px = 0;
 			if (spm) {
-				int px_x = sx0 + c, px_y = sy0 + r;
-				if (px_x >= 0 && px_y >= 0 && px_x < spm->width && px_y < spm->height) {
-					if (spm->depth > 16)
-						px = ((const uint32_t *)(spm->data + (uint32_t)px_y * spm->pitch))[px_x];
-					else
-						px = ((const uint16_t *)(spm->data + (uint32_t)px_y * spm->pitch))[px_x];
-				}
+				px = pm_get_pixel_raw(spm, sx0 + c, sy0 + r);
 			} else if (sw) {
 				px = fb_get_pixel_raw(ax_s + sx0 + c, ay_s + sy0 + r);
 			}
@@ -1990,24 +1984,58 @@ static void draw_font_glyphs16(SWin *w, SPixmap *pm, const SGC *gc,
     Font fid, int x, int y, const uint16_t *chars, int nchars, int draw_bg)
 {
 	XFontObj *f = xfbdev_font_resolve(fid);
-	int cx = x, i;
+	int cx = x, i, total_w = 0;
+	int fast8 = 0, ax = 0, ay = 0, cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0, unobs = 0;
+
+	if (nchars <= 0)
+		return;
 	for (i = 0; i < nchars; i++) {
 		const XFontGlyph *g = xfont_get_glyph(f, chars[i]);
-		if (draw_bg && f) {
-			int adv = g ? g->width : FONT_W;
-			if (adv > 0)
-				fill_rect_target(w, pm, gc, cx, y - f->ascent,
-				    adv, f->ascent + f->descent, gc->bg);
-		}
+		total_w += g ? g->width : FONT_W;
+	}
+	if (draw_bg && f && total_w > 0) {
+		fill_rect_target(w, pm, gc, x, y - f->ascent,
+		    total_w, f->ascent + f->descent, gc->bg);
+	}
+	if (w && !pm && g_scr_bpp == 8 && g_fb_ptr &&
+	    (!gc || (gc->func == GXcopy && gc->nclip_rects == 0)) &&
+	    win_visible_clip(w, &cx0, &cy0, &cx1, &cy1, &unobs) && unobs) {
+		win_abs_origin(w, &ax, &ay);
+		fast8 = 1;
+	}
+	for (i = 0; i < nchars; i++) {
+		const XFontGlyph *g = xfont_get_glyph(f, chars[i]);
 		if (g && g->bitmap) {
 			int gx0 = cx + g->lbearing;
 			int gy0 = y - g->ascent;
 			uint16_t ry, rx;
-			for (ry = 0; ry < g->bmp_h; ry++) {
-				const uint8_t *row = g->bitmap + (size_t)ry * g->stride;
-				for (rx = 0; rx < g->bmp_w; rx++) {
-					if (row[rx >> 3] & (0x80u >> (rx & 7u)))
-						draw_pixel_target(w, pm, gc, gx0 + rx, gy0 + ry, gc->fg);
+			if (fast8) {
+				int sx0 = ax + gx0, sy0 = ay + gy0;
+				uint8_t fg8 = (uint8_t)gc->fg;
+				volatile uint8_t *fb = (volatile uint8_t *)g_fb_ptr;
+				for (ry = 0; ry < g->bmp_h; ry++) {
+					int sy = sy0 + (int)ry;
+					const uint8_t *row;
+					volatile uint8_t *drow;
+					if (sy < cy0 || sy >= cy1)
+						continue;
+					row = g->bitmap + (size_t)ry * g->stride;
+					drow = fb + (uint32_t)sy * g_scr_pitch;
+					for (rx = 0; rx < g->bmp_w; rx++) {
+						int sx = sx0 + (int)rx;
+						if (sx >= cx0 && sx < cx1 &&
+						    (row[rx >> 3] & (0x80u >> (rx & 7u)))) {
+							drow[sx] = fg8;
+						}
+					}
+				}
+			} else {
+				for (ry = 0; ry < g->bmp_h; ry++) {
+					const uint8_t *row = g->bitmap + (size_t)ry * g->stride;
+					for (rx = 0; rx < g->bmp_w; rx++) {
+						if (row[rx >> 3] & (0x80u >> (rx & 7u)))
+							draw_pixel_target(w, pm, gc, gx0 + rx, gy0 + ry, gc->fg);
+					}
 				}
 			}
 		}
@@ -2066,16 +2094,28 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 
 	case X_GetWindowAttributes: {
 		SWin *w = find_win(rd32(req + 4));
+		uint8_t extra[12];
 		memset(rep, 0, sizeof(rep));
+		memset(extra, 0, sizeof(extra));
 		rep[0] = 1;
 		rep[1] = 0;
+		wr32(rep + 4, 3u);
+		wr32(rep + 8, 0x21u);
+		wr16(rep + 12, InputOutput);
+		rep[15] = 1; /* NorthWestGravity */
+		rep[25] = 1; /* mapInstalled */
 		if (w) {
 			rep[26] = w->mapped ? IsViewable : IsUnmapped;
 			rep[27] = w->override_redirect;
-			wr32(rep + 20, w->all_event_masks);
-			wr32(rep + 28, w->masks[ci].mask);
+			wr32(rep + 28, 0x20u);
+			wr32(extra + 0, w->all_event_masks);
+			wr32(extra + 4, w->masks[ci].mask);
+		} else {
+			wr32(rep + 28, 0x20u);
 		}
 		send_client_pkt(ci, rep);
+		if (c->active && write_all_nb(c->fd, extra, sizeof(extra)) != 0)
+			close_client(ci);
 		break;
 	}
 
@@ -2374,6 +2414,27 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 		break;
 	}
 
+	case X_ListProperties: {
+		SWin *w = find_win(rd32(req + 4));
+		int np = w ? w->nprops : 0;
+		Atom *atoms = np > 0 ? (Atom *)calloc((size_t)np, sizeof(Atom)) : NULL;
+		int i;
+		memset(rep, 0, sizeof(rep));
+		rep[0] = 1;
+		if (w && atoms) {
+			for (i = 0; i < np; i++)
+				atoms[i] = w->props[i].prop;
+			wr32(rep + 4, (uint32_t)np);
+			wr16(rep + 8, (uint16_t)np);
+		}
+		send_client_pkt(ci, rep);
+		if (np > 0 && atoms && c->active &&
+		    write_all_nb(c->fd, atoms, (size_t)np * 4u) != 0)
+			close_client(ci);
+		free(atoms);
+		break;
+	}
+
 	case X_SetSelectionOwner: {
 		Window own = rd32(req + 4);
 		Atom sel = rd32(req + 8);
@@ -2511,6 +2572,18 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 		break;
 	}
 
+	case X_GrabKeyboard:
+		memset(rep, 0, sizeof(rep));
+		rep[0] = 1;
+		rep[1] = GrabSuccess;
+		send_client_pkt(ci, rep);
+		break;
+
+	case X_UngrabKeyboard:
+	case X_GrabKey:
+	case X_UngrabKey:
+		break;
+
 	case X_QueryPointer: {
 		SWin *w = find_win(rd32(req + 4)), *child;
 		int ax = 0, ay = 0;
@@ -2526,6 +2599,51 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 		wr16(rep + 20, (uint16_t)(int16_t)(g_ptr_x - ax));
 		wr16(rep + 22, (uint16_t)(int16_t)(g_ptr_y - ay));
 		wr16(rep + 24, g_ptr_mods | g_kbd_mods);
+		send_client_pkt(ci, rep);
+		break;
+	}
+
+	case X_GetMotionEvents:
+		memset(rep, 0, sizeof(rep));
+		rep[0] = 1;
+		send_client_pkt(ci, rep);
+		break;
+
+	case X_TranslateCoords: {
+		SWin *sw = find_win(rd32(req + 4));
+		SWin *dw = find_win(rd32(req + 8));
+		int sx = rds16(req + 12), sy = rds16(req + 14);
+		int sax = 0, say = 0, dax = 0, day = 0;
+		int gx, gy, dx, dy;
+		Window child_id = None;
+		if (sw) win_abs_origin(sw, &sax, &say);
+		if (dw) win_abs_origin(dw, &dax, &day);
+		gx = sax + sx;
+		gy = say + sy;
+		dx = gx - dax;
+		dy = gy - day;
+		if (dw) {
+			SWin *ch;
+			for (ch = dw->last_child; ch; ch = ch->prev_sib) {
+				int cx, cy;
+				if (!ch->mapped)
+					continue;
+				win_abs_origin(ch, &cx, &cy);
+				if (gx >= cx - (int)ch->border_width &&
+				    gy >= cy - (int)ch->border_width &&
+				    gx < cx + ch->width + (int)ch->border_width &&
+				    gy < cy + ch->height + (int)ch->border_width) {
+					child_id = ch->id;
+					break;
+				}
+			}
+		}
+		memset(rep, 0, sizeof(rep));
+		rep[0] = 1;
+		rep[1] = (sw && dw) ? 1 : 0;
+		wr32(rep + 8, child_id);
+		wr16(rep + 12, (uint16_t)(int16_t)dx);
+		wr16(rep + 14, (uint16_t)(int16_t)dy);
 		send_client_pkt(ci, rep);
 		break;
 	}
@@ -2820,6 +2938,64 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 		break;
 	}
 
+	case X_FillPoly: {
+		Drawable d = rd32(req + 4);
+		SGC *gc = find_gc(rd32(req + 8));
+		SWin *w = find_win(d);
+		SPixmap *pm = w ? NULL : find_pixmap(d);
+		if ((w || pm) && gc && len >= 16u) {
+			int npts = (int)((len - 16u) / 4u);
+			int mode = req[13];
+			int px[256], py[256];
+			int xs[256];
+			int i, y_min = 0, y_max = 0, y;
+			if (npts > 256) npts = 256;
+			for (i = 0; i < npts; i++) {
+				int rx = rds16(req + 16 + i * 4);
+				int ry = rds16(req + 18 + i * 4);
+				if (mode == CoordModePrevious && i > 0) {
+					px[i] = px[i - 1] + rx;
+					py[i] = py[i - 1] + ry;
+				} else {
+					px[i] = rx;
+					py[i] = ry;
+				}
+				if (i == 0 || py[i] < y_min) y_min = py[i];
+				if (i == 0 || py[i] > y_max) y_max = py[i];
+			}
+			if (npts >= 3) {
+				if (y_min < -4096) y_min = -4096;
+				if (y_max > 4096) y_max = 4096;
+				for (y = y_min; y <= y_max; y++) {
+					int nx = 0, j, k;
+					for (i = 0, j = npts - 1; i < npts; j = i++) {
+						int y0 = py[i], y1 = py[j];
+						if ((y0 <= y && y < y1) || (y1 <= y && y < y0)) {
+							if (nx < 256) {
+								int32_t num = (int32_t)(y - y0) * (px[j] - px[i]);
+								int32_t den = y1 - y0;
+								xs[nx++] = px[i] + (int)(num / den);
+							}
+						}
+					}
+					for (i = 0; i < nx - 1; i++) {
+						for (k = i + 1; k < nx; k++) {
+							if (xs[k] < xs[i]) {
+								int t = xs[i]; xs[i] = xs[k]; xs[k] = t;
+							}
+						}
+					}
+					for (i = 0; i + 1 < nx; i += 2) {
+						int x0 = xs[i], x1 = xs[i + 1];
+						if (x1 >= x0)
+							fill_rect_target(w, pm, gc, x0, y, x1 - x0 + 1, 1, gc->fg);
+					}
+				}
+			}
+		}
+		break;
+	}
+
 	case X_PolyArc:
 	case X_PolyFillArc: {
 		Drawable d = rd32(req + 4);
@@ -3037,6 +3213,12 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 	case X_StoreNamedColor:    xfbdev_handle_store_named_color(ci, req, len); break;
 	case X_QueryColors:        xfbdev_handle_query_colors(ci, req, len); break;
 	case X_LookupColor:        xfbdev_handle_lookup_color(ci, req, len); break;
+	case X_AllocColorPlanes:
+		memset(rep, 0, sizeof(rep));
+		rep[0] = 1;
+		send_client_pkt(ci, rep);
+		break;
+
 	case X_CreateCursor:       xfbdev_handle_create_cursor(ci, req, len); break;
 	case X_CreateGlyphCursor:  xfbdev_handle_create_glyph_cursor(ci, req, len); break;
 	case X_FreeCursor:         xfbdev_handle_free_cursor(ci, req, len); break;
@@ -3057,6 +3239,14 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 	case X_GetModifierMapping:
 		memset(rep, 0, sizeof(rep));
 		rep[0] = 1;
+		send_client_pkt(ci, rep);
+		break;
+
+	case X_SetPointerMapping:
+	case X_SetModifierMapping:
+		memset(rep, 0, sizeof(rep));
+		rep[0] = 1;
+		rep[1] = 0; /* MappingSuccess */
 		send_client_pkt(ci, rep);
 		break;
 

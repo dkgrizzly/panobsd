@@ -258,14 +258,15 @@ static void term_putc(unsigned char ch)
 
 static int open_pty_pair(char slave_name[32])
 {
+	static const char hex[] = "0123456789abcdef";
 	int i;
-	for (i = 0; i < 4; i++) {
+	for (i = 0; i < 16; i++) {
 		char mpath[32];
 		int mfd;
-		snprintf(mpath, sizeof(mpath), "/dev/ptyp%d", i);
+		snprintf(mpath, sizeof(mpath), "/dev/ptyp%c", hex[i]);
 		mfd = open(mpath, O_RDWR | O_NOCTTY);
 		if (mfd >= 0) {
-			snprintf(slave_name, 32, "/dev/ttyp%d", i);
+			snprintf(slave_name, 32, "/dev/ttyp%c", hex[i]);
 			return mfd;
 		}
 	}
@@ -304,9 +305,18 @@ int main(int argc, char **argv)
 	init_palette();
 	clear_range(0, 0, MAX_ROWS - 1, MAX_COLS - 1);
 
-	g_win = XCreateSimpleWindow(g_dpy, DefaultRootWindow(g_dpy),
-	    40, 40, (unsigned)(g_cols * FONT_W), (unsigned)(g_rows * FONT_H),
-	    1, g_pal[7], g_pal[0]);
+	{
+		int wx = 40, wy = 40;
+		if (DisplayWidth(g_dpy, 0) <= 640) {
+			g_cols = 76;
+			g_rows = 24;
+			wx = 8;
+			wy = 8;
+		}
+		g_win = XCreateSimpleWindow(g_dpy, DefaultRootWindow(g_dpy),
+		    wx, wy, (unsigned)(g_cols * FONT_W), (unsigned)(g_rows * FONT_H),
+		    1, g_pal[7], g_pal[0]);
+	}
 	g_gc = XCreateGC(g_dpy, g_win, 0, NULL);
 	XStoreName(g_dpy, g_win, "xterm");
 	g_wm_delete = XInternAtom(g_dpy, "WM_DELETE_WINDOW", False);

@@ -11,6 +11,9 @@ stop_cmd=":"
 
 sysdb_start()
 {
+	if [ ! -c /dev/ptypf ] && [ -x /dev/MAKEDEV ]; then
+		/bin/sh /dev/MAKEDEV /dev >/dev/null 2>&1 || true
+	fi
 	if [ -d /var/run ]; then
 		/bin/cp /dev/null /var/run/utmp
 	fi

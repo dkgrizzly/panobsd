@@ -487,6 +487,8 @@ fb_hw_fill_async(u_int16_t x, u_int16_t y, u_int16_t w, u_int16_t h, u_int32_t c
     PANO_BLIT_CTRL     = PANO_BLIT_OP_FILL |
                          (fb_bpp == 8 ? PANO_BLIT_FMT_PAL8 :
                          (fb_bpp == 32 ? PANO_BLIT_FMT_RGB888 : 0u));
+    (void)PANO_VID_STATUS(0);
+    (void)PANO_VID_STATUS(0);
 }
 
 static void
@@ -523,6 +525,8 @@ fb_hw_copy_async(u_int16_t sx, u_int16_t sy, u_int16_t dx, u_int16_t dy,
     PANO_BLIT_CTRL     = PANO_BLIT_OP_COPY |
                          (fb_bpp == 8 ? PANO_BLIT_FMT_PAL8 :
                          (fb_bpp == 32 ? PANO_BLIT_FMT_RGB888 : 0u));
+    (void)PANO_VID_STATUS(0);
+    (void)PANO_VID_STATUS(0);
 }
 
 static void

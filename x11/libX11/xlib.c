@@ -1000,6 +1000,8 @@ Status XGetWindowAttributes(Display *dpy, Window w, XWindowAttributes *attrs)
 {
 	uint8_t *p;
 	xGenericReply rep;
+	uint8_t *extra = NULL;
+	size_t extra_len = 0;
 	unsigned int rw, rh, rbw, rd;
 	int rx, ry;
 	Window rr;
@@ -1015,7 +1017,7 @@ Status XGetWindowAttributes(Display *dpy, Window w, XWindowAttributes *attrs)
 	p[0] = X_GetWindowAttributes;
 	wr16(p + 2, 2);
 	wr32(p + 4, w);
-	if (wait_reply(dpy, dpy->seq, &rep, NULL, NULL) != 0)
+	if (wait_reply(dpy, dpy->seq, &rep, &extra, &extra_len) != 0)
 		return 0;
 	{
 		const uint8_t *rb = (const uint8_t *)&rep;
@@ -1031,9 +1033,15 @@ Status XGetWindowAttributes(Display *dpy, Window w, XWindowAttributes *attrs)
 		attrs->colormap = dpy->screen.cmap;
 		attrs->map_state = rb[26];
 		attrs->override_redirect = rb[27];
-		attrs->all_event_masks = (long)rd32(rb + 20);
-		attrs->your_event_mask = (long)rd32(rb + 28);
+		if (extra && extra_len >= 8u) {
+			attrs->all_event_masks = (long)rd32(extra + 0);
+			attrs->your_event_mask = (long)rd32(extra + 4);
+		} else {
+			attrs->all_event_masks = (long)rd32(rb + 20);
+			attrs->your_event_mask = (long)rd32(rb + 28);
+		}
 	}
+	free(extra);
 	return 1;
 }
 

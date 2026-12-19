@@ -369,6 +369,66 @@ mode 0666
 major 5
 minor 3
 
+cdev /dev/ptyp4
+mode 0666
+major 5
+minor 4
+
+cdev /dev/ptyp5
+mode 0666
+major 5
+minor 5
+
+cdev /dev/ptyp6
+mode 0666
+major 5
+minor 6
+
+cdev /dev/ptyp7
+mode 0666
+major 5
+minor 7
+
+cdev /dev/ptyp8
+mode 0666
+major 5
+minor 8
+
+cdev /dev/ptyp9
+mode 0666
+major 5
+minor 9
+
+cdev /dev/ptypa
+mode 0666
+major 5
+minor 10
+
+cdev /dev/ptypb
+mode 0666
+major 5
+minor 11
+
+cdev /dev/ptypc
+mode 0666
+major 5
+minor 12
+
+cdev /dev/ptypd
+mode 0666
+major 5
+minor 13
+
+cdev /dev/ptype
+mode 0666
+major 5
+minor 14
+
+cdev /dev/ptypf
+mode 0666
+major 5
+minor 15
+
 cdev /dev/ttyp0
 mode 0666
 major 4
@@ -388,6 +448,66 @@ cdev /dev/ttyp3
 mode 0666
 major 4
 minor 3
+
+cdev /dev/ttyp4
+mode 0666
+major 4
+minor 4
+
+cdev /dev/ttyp5
+mode 0666
+major 4
+minor 5
+
+cdev /dev/ttyp6
+mode 0666
+major 4
+minor 6
+
+cdev /dev/ttyp7
+mode 0666
+major 4
+minor 7
+
+cdev /dev/ttyp8
+mode 0666
+major 4
+minor 8
+
+cdev /dev/ttyp9
+mode 0666
+major 4
+minor 9
+
+cdev /dev/ttypa
+mode 0666
+major 4
+minor 10
+
+cdev /dev/ttypb
+mode 0666
+major 4
+minor 11
+
+cdev /dev/ttypc
+mode 0666
+major 4
+minor 12
+
+cdev /dev/ttypd
+mode 0666
+major 4
+minor 13
+
+cdev /dev/ttype
+mode 0666
+major 4
+minor 14
+
+cdev /dev/ttypf
+mode 0666
+major 4
+minor 15
 
 cdev /dev/dsp
 mode 0666

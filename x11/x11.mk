@@ -216,18 +216,16 @@ $(X11_BIN_DIR)/startx: $(TOPDIR)/x11/startx.sh
 	chmod 0755 $@
 	@ln -sfn ../X11R6/bin/startx $(ROOTFS_FULL)/usr/bin/startx
 
-$(XBUILD)/.fonts_stamp: $(TOPDIR)/tools/gen_x11_fonts.py $(TOPDIR)/x11/common/font8x16.h
+$(X11_FONTS_MISC)/fonts.dir: $(TOPDIR)/tools/gen_x11_fonts.py $(TOPDIR)/x11/common/font8x16.h
 	@mkdir -p $(XBUILD) $(X11_FONTS_MISC)
 	$(PYTHON) $(TOPDIR)/tools/gen_x11_fonts.py --header $(TOPDIR)/x11/common/font8x16.h --outdir $(X11_FONTS_MISC)
-	@touch $@
 
-$(XBUILD)/.cfg_stamp: $(TOPDIR)/x11/etc/fs_config $(TOPDIR)/x11/etc/xdm_xsession.sh
+$(X11_ETC_DIR)/xdm/Xsession: $(TOPDIR)/x11/etc/fs_config $(TOPDIR)/x11/etc/xdm_xsession.sh
 	@mkdir -p $(XBUILD) $(X11_ETC_DIR)/fs $(X11_ETC_DIR)/xdm
 	cp $(TOPDIR)/x11/etc/fs_config $(X11_ETC_DIR)/fs/config
 	chmod 0644 $(X11_ETC_DIR)/fs/config
 	cp $(TOPDIR)/x11/etc/xdm_xsession.sh $(X11_ETC_DIR)/xdm/Xsession
 	chmod 0755 $(X11_ETC_DIR)/xdm/Xsession
-	@touch $@
 
 x11-rv32: $(LIBXAU_RV) $(LIBX11_RV) $(LIBXRANDR_RV) \
 	$(X11_BIN_DIR)/Xfbdev $(X11_BIN_DIR)/X \
@@ -236,7 +234,7 @@ x11-rv32: $(LIBXAU_RV) $(LIBX11_RV) $(LIBXRANDR_RV) \
 	$(X11_BIN_DIR)/xrandr $(X11_BIN_DIR)/xsetroot \
 	$(X11_BIN_DIR)/xclock $(X11_BIN_DIR)/xinit $(X11_BIN_DIR)/startx \
 	$(X11_BIN_DIR)/xauth $(X11_BIN_DIR)/xhost $(X11_BIN_DIR)/xset \
-	$(XBUILD)/.fonts_stamp $(XBUILD)/.cfg_stamp
+	$(X11_FONTS_MISC)/fonts.dir $(X11_ETC_DIR)/xdm/Xsession
 
 # ---------------------------------------------------------------------------
 # Host ASan+UBSan Xfbdev, xfs, xdm, xauth, fonts & libraries (for test-m8-host)

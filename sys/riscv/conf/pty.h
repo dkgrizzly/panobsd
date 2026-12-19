@@ -1,1 +1,1 @@
-#define NPTY 4
+#define NPTY 16

@@ -26,6 +26,7 @@
 #define X_ChangeProperty        18
 #define X_DeleteProperty        19
 #define X_GetProperty           20
+#define X_ListProperties        21
 #define X_SetSelectionOwner     22
 #define X_GetSelectionOwner     23
 #define X_ConvertSelection      24
@@ -34,8 +35,12 @@
 #define X_UngrabPointer         27
 #define X_GrabButton            28
 #define X_UngrabButton          29
+#define X_GrabKeyboard          31
+#define X_UngrabKeyboard        32
 #define X_GrabKey               33
+#define X_UngrabKey             34
 #define X_QueryPointer          38
+#define X_GetMotionEvents       39
 #define X_TranslateCoords       40
 #define X_WarpPointer           41
 #define X_SetInputFocus         42
@@ -98,7 +103,9 @@
 #define X_ListHosts             110
 #define X_SetAccessControl      111
 #define X_KillClient            113
+#define X_SetPointerMapping     116
 #define X_GetPointerMapping     117
+#define X_SetModifierMapping    118
 #define X_GetModifierMapping    119
 #define X_NoOperation           127
 
