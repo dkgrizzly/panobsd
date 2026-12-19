@@ -24,6 +24,7 @@
 #define X_RenderCompositeGlyphs16     24
 #define X_RenderCompositeGlyphs32     25
 #define X_RenderFillRectangles        26
+#define X_RenderQueryFilters          29
 #define X_RenderCreateSolidFill       33
 
 #define PICT_FORMAT_A1       1u
@@ -759,6 +760,13 @@ void xfbdev_render_handle(int ci, const uint8_t *req, size_t len)
 		    (sub == X_RenderCompositeGlyphs8) ? 1 : ((sub == X_RenderCompositeGlyphs16) ? 2 : 4));
 		break;
 	}
+
+	case X_RenderQueryFilters:
+		memset(rep, 0, sizeof(rep));
+		rep[0] = 1;
+		r_wr16(rep + 2, g_clients[ci].seq);
+		xfbdev_send_pkt(ci, rep);
+		break;
 
 	default:
 		break;

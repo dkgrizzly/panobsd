@@ -26,6 +26,8 @@
 #define UMS_PROTO_EVENT 0
 #define UMS_PROTO_IMPS2 1
 
+#define UMS_FLAG_ABS    0x01u
+
 struct ukbd_event {
     u_int8_t usage;
     u_int8_t modifiers;

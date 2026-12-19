@@ -40,6 +40,7 @@
 #define X_WarpPointer           41
 #define X_SetInputFocus         42
 #define X_GetInputFocus         43
+#define X_QueryKeymap           44
 #define X_OpenFont              45
 #define X_CloseFont             46
 #define X_QueryFont             47
@@ -71,6 +72,7 @@
 #define X_PolyText16            75
 #define X_ImageText8            76
 #define X_ImageText16           77
+#define X_ListInstalledColormaps 83
 #define X_AllocColor            84
 #define X_AllocNamedColor       85
 #define X_AllocColorCells       86
@@ -86,8 +88,12 @@
 #define X_RecolorCursor         96
 #define X_QueryBestSize         97
 #define X_QueryExtension        98
+#define X_ListExtensions        99
 #define X_GetKeyboardMapping    101
+#define X_GetKeyboardControl    103
 #define X_Bell                  104
+#define X_GetPointerControl     106
+#define X_GetScreenSaver        108
 #define X_ChangeHosts           109
 #define X_ListHosts             110
 #define X_SetAccessControl      111

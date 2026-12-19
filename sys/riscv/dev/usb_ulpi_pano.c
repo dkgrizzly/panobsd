@@ -64,6 +64,8 @@ struct hid_field {
     u_int8_t  bit_size;
     u_int8_t  is_signed;
     u_int16_t bit_offset;
+    int32_t   lmin;
+    int32_t   lmax;
 };
 
 struct hid_report_fmt {
@@ -82,6 +84,8 @@ struct hid_report_fmt {
     u_int16_t button_bit_offset[HID_MAX_BUTTONS];
     struct hid_field rel_x;
     struct hid_field rel_y;
+    struct hid_field abs_x;
+    struct hid_field abs_y;
     struct hid_field wheel_v;
     struct hid_field wheel_h;
 };
@@ -681,8 +685,13 @@ ums_enqueue_event(const struct ums_event *ev)
     u_int32_t next;
 
     fb_pano_get_bounds(&max_w, &max_h);
-    nx = (int32_t)ums_x + (int32_t)ev->dx;
-    ny = (int32_t)ums_y + (int32_t)ev->dy;
+    if (ev->flags & UMS_FLAG_ABS) {
+        nx = (int32_t)ev->dx;
+        ny = (int32_t)ev->dy;
+    } else {
+        nx = (int32_t)ums_x + (int32_t)ev->dx;
+        ny = (int32_t)ums_y + (int32_t)ev->dy;
+    }
     if (nx < 0) nx = 0;
     if (ny < 0) ny = 0;
     if (nx >= (int32_t)max_w) nx = (int32_t)max_w - 1;
@@ -749,6 +758,7 @@ parse_hid_report_desc(struct ulpi_hid_ep *hep, const u_int8_t *desc, u_int16_t d
     struct {
         u_int32_t page;
         int32_t   lmin;
+        int32_t   lmax;
         u_int32_t rsize;
         u_int32_t rcount;
         u_int8_t  rid;
@@ -759,6 +769,7 @@ parse_hid_report_desc(struct ulpi_hid_ep *hep, const u_int8_t *desc, u_int16_t d
     u_int16_t pos = 0;
 
     bzero(&g, sizeof(g));
+    g.lmax = 32767;
     hep->report_count = 0;
     hep->has_report_ids = 0;
 
@@ -788,6 +799,7 @@ parse_hid_report_desc(struct ulpi_hid_ep *hep, const u_int8_t *desc, u_int16_t d
             switch (tag) {
             case 0x0u: g.page   = val; break;
             case 0x1u: g.lmin   = sval; break;
+            case 0x2u: g.lmax   = (g.lmin >= 0 && sval < 0 && sz <= 2) ? (int32_t)val : sval; break;
             case 0x7u: g.rsize  = val; break;
             case 0x8u: g.rid    = (u_int8_t)val; break;
             case 0x9u: g.rcount = val; break;
@@ -846,6 +858,10 @@ parse_hid_report_desc(struct ulpi_hid_ep *hep, const u_int8_t *desc, u_int16_t d
                                     if (rep->button_count <= bi) rep->button_count = bi + 1u;
                                     rep->button_bit_offset[bi] = off;
                                     rep->kinds |= 2u;
+                                } else if (page == 0x0Du && g.rsize == 1u && u == 0x42u) {
+                                    if (rep->button_count < 1u) rep->button_count = 1u;
+                                    rep->button_bit_offset[0] = off;
+                                    rep->kinds |= 2u;
                                 } else if (page == 0x01u && is_rel) {
                                     struct hid_field *fld = (u == 0x30u) ? &rep->rel_x :
                                                             (u == 0x31u) ? &rep->rel_y :
@@ -857,6 +873,15 @@ parse_hid_report_desc(struct ulpi_hid_ep *hep, const u_int8_t *desc, u_int16_t d
                                         fld->is_signed = (g.lmin < 0) ? 1 : 0;
                                         rep->kinds |= 2u;
                                     }
+                                } else if (page == 0x01u && !is_rel && (u == 0x30u || u == 0x31u)) {
+                                    struct hid_field *fld = (u == 0x30u) ? &rep->abs_x : &rep->abs_y;
+                                    fld->present = 1;
+                                    fld->bit_offset = off;
+                                    fld->bit_size = (u_int8_t)g.rsize;
+                                    fld->is_signed = (g.lmin < 0) ? 1 : 0;
+                                    fld->lmin = g.lmin;
+                                    fld->lmax = g.lmax;
+                                    rep->kinds |= 2u;
                                 } else if (page == 0x0Cu && u == 0x0238u && is_rel) {
                                     rep->wheel_h.present = 1;
                                     rep->wheel_h.bit_offset = off;
@@ -873,6 +898,35 @@ parse_hid_report_desc(struct ulpi_hid_ep *hep, const u_int8_t *desc, u_int16_t d
             has_range = 0;
         }
     }
+}
+
+static int16_t
+hid_scale_abs(int32_t raw, const struct hid_field *f, u_int16_t max_px)
+{
+    int32_t lmin = f->lmin;
+    int32_t lmax = f->lmax;
+    int32_t span;
+    u_int32_t num, den;
+
+    if (max_px <= 1u)
+        return 0;
+    if (lmax <= lmin) {
+        lmin = 0;
+        lmax = 32767;
+    }
+    if (raw < lmin) raw = lmin;
+    if (raw > lmax) raw = lmax;
+    span = lmax - lmin;
+    if (span <= 0)
+        return 0;
+    num = (u_int32_t)(raw - lmin);
+    den = (u_int32_t)span;
+    if (den > 65535u) {
+        num >>= 8;
+        den >>= 8;
+        if (den == 0u) den = 1u;
+    }
+    return (int16_t)((num * (u_int32_t)(max_px - 1u) + (den >> 1)) / den);
 }
 
 static void
@@ -984,8 +1038,30 @@ decode_hid_packet(struct ulpi_hid_ep *hep, const u_int8_t *buf, u_int32_t len)
             if (extract_bits_u(buf, len, rep->button_bit_offset[i], 1))
                 ev.buttons |= (u_int8_t)(1u << i);
         }
-        if (rep->rel_x.present)  ev.dx = (int16_t)extract_bits_s(buf, len, &rep->rel_x);
-        if (rep->rel_y.present)  ev.dy = (int16_t)extract_bits_s(buf, len, &rep->rel_y);
+        if (rep->abs_x.present || rep->abs_y.present) {
+            u_int16_t fb_w = 640, fb_h = 480;
+            fb_pano_get_bounds(&fb_w, &fb_h);
+            ev.flags = UMS_FLAG_ABS;
+            if (rep->abs_x.present) {
+                int32_t raw_x = rep->abs_x.is_signed
+                    ? extract_bits_s(buf, len, &rep->abs_x)
+                    : (int32_t)extract_bits_u(buf, len, rep->abs_x.bit_offset, rep->abs_x.bit_size);
+                ev.dx = hid_scale_abs(raw_x, &rep->abs_x, fb_w);
+            } else {
+                ev.dx = ums_x;
+            }
+            if (rep->abs_y.present) {
+                int32_t raw_y = rep->abs_y.is_signed
+                    ? extract_bits_s(buf, len, &rep->abs_y)
+                    : (int32_t)extract_bits_u(buf, len, rep->abs_y.bit_offset, rep->abs_y.bit_size);
+                ev.dy = hid_scale_abs(raw_y, &rep->abs_y, fb_h);
+            } else {
+                ev.dy = ums_y;
+            }
+        } else {
+            if (rep->rel_x.present)  ev.dx = (int16_t)extract_bits_s(buf, len, &rep->rel_x);
+            if (rep->rel_y.present)  ev.dy = (int16_t)extract_bits_s(buf, len, &rep->rel_y);
+        }
         if (rep->wheel_v.present) ev.dz = (int8_t)extract_bits_s(buf, len, &rep->wheel_v);
         if (rep->wheel_h.present) ev.dw = (int8_t)extract_bits_s(buf, len, &rep->wheel_h);
         ums_enqueue_event(&ev);
@@ -1169,8 +1245,8 @@ ulpi_enum_dev(u_int8_t speed, const struct ulpi_usb_dev *hub, u_int8_t parent_po
             if (got > 0)
                 parse_hid_report_desc(hep, rdesc, (u_int16_t)got);
         }
-        printf("ukbd/ums: addr=%u ep=0x%02x vid=0x%04x pid=0x%04x proto=%u\n",
-            dev->addr, hep->ep_in, dev->vid, dev->pid, hep->proto);
+        printf("ukbd/ums: addr=%u ep=0x%02x vid=0x%04x pid=0x%04x proto=%u rdesc=%u\n",
+            dev->addr, hep->ep_in, dev->vid, dev->pid, hep->proto, (unsigned)hep->rdesc_len);
     }
 
     if (dev->is_hub) {
@@ -1657,12 +1733,26 @@ umsread(dev_t dev, struct uio *uio, int flag)
         ums_tail = (ums_tail + 1u) % HID_RING_CAP;
         splx(s);
         if (ums_proto == UMS_PROTO_IMPS2) {
-            int dy_ps2 = -ev.dy;
+            static int16_t imps2_last_x = 320, imps2_last_y = 240;
+            int dx = (int)ev.dx;
+            int dy = (int)ev.dy;
+            int dy_ps2;
             u_int8_t pkt[4];
+            if (ev.flags & UMS_FLAG_ABS) {
+                dx = (int)ev.dx - (int)imps2_last_x;
+                dy = (int)ev.dy - (int)imps2_last_y;
+                imps2_last_x = ev.dx;
+                imps2_last_y = ev.dy;
+                if (dx > 127) dx = 127;
+                if (dx < -127) dx = -127;
+                if (dy > 127) dy = 127;
+                if (dy < -127) dy = -127;
+            }
+            dy_ps2 = -dy;
             pkt[0] = (u_int8_t)(0x08u | (ev.buttons & 0x07u) |
-                                (ev.dx < 0 ? 0x10u : 0u) |
+                                (dx < 0 ? 0x10u : 0u) |
                                 (dy_ps2 < 0 ? 0x20u : 0u));
-            pkt[1] = (u_int8_t)(ev.dx & 0xFF);
+            pkt[1] = (u_int8_t)(dx & 0xFF);
             pkt[2] = (u_int8_t)(dy_ps2 & 0xFF);
             pkt[3] = (u_int8_t)(ev.dz & 0xFF);
             error = uiomove((caddr_t)pkt, 4, uio);

@@ -170,8 +170,19 @@ static int write_all_nb(int fd, const void *buf, size_t len)
 	while (off < len) {
 		ssize_t n = write(fd, p + off, len - off);
 		if (n < 0) {
-			if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+			if (errno == EINTR)
 				continue;
+			if (errno == EAGAIN || errno == EWOULDBLOCK) {
+				fd_set wfds;
+				struct timeval tv;
+				FD_ZERO(&wfds);
+				FD_SET(fd, &wfds);
+				tv.tv_sec = 5;
+				tv.tv_usec = 0;
+				if (select(fd + 1, NULL, &wfds, NULL, &tv) <= 0)
+					return -1;
+				continue;
+			}
 			return -1;
 		}
 		if (n == 0)
@@ -817,6 +828,25 @@ static void send_client_pkt(int cli, const void *pkt32)
 }
 
 void xfbdev_send_pkt(int ci, const void *pkt32) { send_client_pkt(ci, pkt32); }
+
+static void send_error_pkt(int ci, uint8_t err_code, uint32_t bad_val,
+    uint16_t minor_op, uint8_t major_op)
+{
+	SClient *c;
+	uint8_t buf[32];
+	if (ci < 0 || ci >= MAX_CLIENTS || !g_clients[ci].active)
+		return;
+	c = &g_clients[ci];
+	memset(buf, 0, sizeof(buf));
+	buf[0] = 0;
+	buf[1] = err_code;
+	wr16(buf + 2, c->seq);
+	wr32(buf + 4, bad_val);
+	wr16(buf + 8, minor_op);
+	buf[10] = major_op;
+	if (write_all_nb(c->fd, buf, 32) != 0)
+		c->active = 0;
+}
 
 static void send_event_masked(SWin *w, uint32_t mask, const xEvent *ev)
 {
@@ -1530,20 +1560,34 @@ static void poll_mouse_input(void)
 	while (g_mouse_fd >= 0 && read(g_mouse_fd, &mev, sizeof(mev)) == (ssize_t)sizeof(mev)) {
 		uint8_t changed;
 		int b;
+		int old_x = g_ptr_x, old_y = g_ptr_y;
+		int moved = 0;
+#ifdef UMS_FLAG_ABS
+		if (mev.flags & UMS_FLAG_ABS) {
+			g_ptr_x = mev.dx;
+			g_ptr_y = mev.dy;
+			moved = 1;
+		} else
+#endif
 		if (mev.dx != 0 || mev.dy != 0) {
-			struct pano_fb_cursor_pos cp;
 			g_ptr_x += mev.dx;
 			g_ptr_y += mev.dy;
+			moved = 1;
+		}
+		if (moved) {
+			struct pano_fb_cursor_pos cp;
 			if (g_ptr_x < 0) g_ptr_x = 0;
 			if (g_ptr_y < 0) g_ptr_y = 0;
 			if (g_ptr_x >= g_scr_w) g_ptr_x = g_scr_w - 1;
 			if (g_ptr_y >= g_scr_h) g_ptr_y = g_scr_h - 1;
-			cp.x = (int16_t)g_ptr_x;
-			cp.y = (int16_t)g_ptr_y;
-			cp.enable = 1;
-			(void)ioctl(g_fb_fd, FBIO_CURSOR_MOVE, &cp);
-			deliver_pointer_event(MotionNotify, 0, g_ptr_x, g_ptr_y,
-			    g_ptr_mods | g_kbd_mods);
+			if (g_ptr_x != old_x || g_ptr_y != old_y) {
+				cp.x = (int16_t)g_ptr_x;
+				cp.y = (int16_t)g_ptr_y;
+				cp.enable = 1;
+				(void)ioctl(g_fb_fd, FBIO_CURSOR_MOVE, &cp);
+				deliver_pointer_event(MotionNotify, 0, g_ptr_x, g_ptr_y,
+				    g_ptr_mods | g_kbd_mods);
+			}
 		}
 		changed = mev.buttons ^ prev_btn;
 		for (b = 0; b < 3; b++) {
@@ -1829,7 +1873,7 @@ static void handle_randr_req(int ci, const uint8_t *req, size_t len)
 	switch (sub) {
 	case X_RRQueryVersion:
 		wr16(rep + 8, RANDR_MAJOR);
-		wr16(rep + 12, RANDR_MINOR);
+		wr16(rep + 12, 1);
 		send_client_pkt(ci, rep);
 		break;
 
@@ -1897,6 +1941,10 @@ static void handle_randr_req(int ci, const uint8_t *req, size_t len)
 			g_clients[ci].rr_win = rd32(req + 4);
 			g_clients[ci].rr_mask = rd16(req + 8);
 		}
+		break;
+
+	default:
+		send_error_pkt(ci, 1 /* BadRequest */, 0, sub, PANO_RANDR_OPCODE);
 		break;
 	}
 }
@@ -3079,6 +3127,84 @@ static void handle_request(int ci, const uint8_t *req, size_t len)
 		break;
 	}
 
+	case X_ListExtensions: {
+		static const char *const exts[4] = {
+			PANO_RANDR_NAME, PANO_BIGREQ_NAME, PANO_XKB_NAME, PANO_RENDER_NAME
+		};
+		uint8_t extra[128];
+		size_t pos = 0, pad;
+		int i;
+		for (i = 0; i < 4; i++) {
+			size_t nlen = strlen(exts[i]);
+			extra[pos++] = (uint8_t)nlen;
+			memcpy(extra + pos, exts[i], nlen);
+			pos += nlen;
+		}
+		pad = PAD4(pos);
+		memset(extra + pos, 0, pad - pos);
+		memset(rep, 0, sizeof(rep));
+		rep[0] = 1;
+		rep[1] = 4;
+		wr32(rep + 4, (uint32_t)(pad / 4u));
+		send_client_pkt(ci, rep);
+		if (pad > 0 && c->active && write_all_nb(c->fd, extra, pad) != 0)
+			close_client(ci);
+		break;
+	}
+
+	case X_GetScreenSaver:
+		memset(rep, 0, sizeof(rep));
+		rep[0] = 1;
+		send_client_pkt(ci, rep);
+		break;
+
+	case X_GetKeyboardControl: {
+		uint8_t extra[20];
+		memset(rep, 0, sizeof(rep));
+		memset(extra, 0, sizeof(extra));
+		rep[0] = 1;
+		rep[1] = 1; /* AutoRepeatModeOn */
+		wr32(rep + 4, 5u);
+		send_client_pkt(ci, rep);
+		if (c->active && write_all_nb(c->fd, extra, sizeof(extra)) != 0)
+			close_client(ci);
+		break;
+	}
+
+	case X_GetPointerControl:
+		memset(rep, 0, sizeof(rep));
+		rep[0] = 1;
+		wr16(rep + 8, 1);  /* accelNumerator */
+		wr16(rep + 10, 1); /* accelDenominator */
+		wr16(rep + 12, 4); /* threshold */
+		send_client_pkt(ci, rep);
+		break;
+
+	case X_QueryKeymap: {
+		uint8_t extra[8];
+		memset(rep, 0, sizeof(rep));
+		memset(extra, 0, sizeof(extra));
+		rep[0] = 1;
+		wr32(rep + 4, 2u);
+		send_client_pkt(ci, rep);
+		if (c->active && write_all_nb(c->fd, extra, sizeof(extra)) != 0)
+			close_client(ci);
+		break;
+	}
+
+	case X_ListInstalledColormaps: {
+		uint8_t cmap[4];
+		memset(rep, 0, sizeof(rep));
+		rep[0] = 1;
+		wr32(rep + 4, 1u);
+		wr16(rep + 8, 1u);
+		wr32(cmap, 0x20u);
+		send_client_pkt(ci, rep);
+		if (c->active && write_all_nb(c->fd, cmap, sizeof(cmap)) != 0)
+			close_client(ci);
+		break;
+	}
+
 	case PANO_BIGREQ_OPCODE:
 		c->big_req_enabled = 1;
 		memset(rep, 0, sizeof(rep));
@@ -3259,22 +3385,24 @@ static int open_listen_sockets(void)
 	unlink(g_sock_path);
 
 	g_un_listen = socket(AF_UNIX, SOCK_STREAM, 0);
-	if (g_un_listen < 0) {
-		perror("Xfbdev: socket AF_UNIX");
-		return -1;
-	}
-	memset(&sa, 0, sizeof(sa));
-	sa.sun_family = AF_UNIX;
-	snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", g_sock_path);
+	if (g_un_listen >= 0) {
+		memset(&sa, 0, sizeof(sa));
+		sa.sun_family = AF_UNIX;
+		snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", g_sock_path);
 #if !defined(__linux__)
-	sa.sun_len = (unsigned char)sizeof(sa);
+		sa.sun_len = (unsigned char)sizeof(sa);
 #endif
-	if (bind(g_un_listen, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
-	    listen(g_un_listen, 8) < 0) {
-		perror("Xfbdev: bind/listen AF_UNIX");
-		return -1;
+		if (bind(g_un_listen, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
+		    listen(g_un_listen, 8) < 0) {
+			perror("Xfbdev: bind/listen AF_UNIX");
+			close(g_un_listen);
+			g_un_listen = -1;
+		} else {
+			fcntl(g_un_listen, F_SETFL, O_NONBLOCK);
+		}
+	} else {
+		perror("Xfbdev: socket AF_UNIX");
 	}
-	fcntl(g_un_listen, F_SETFL, O_NONBLOCK);
 
 	if (g_listen_tcp) {
 		struct sockaddr_in sin;
@@ -3295,6 +3423,8 @@ static int open_listen_sockets(void)
 			}
 		}
 	}
+	if (g_un_listen < 0 && g_tcp_listen < 0)
+		return -1;
 	return 0;
 }
 
