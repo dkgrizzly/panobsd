@@ -55,6 +55,8 @@
 .BRANCH_PREDICTOR    (BRANCH_PREDICTOR),
 .MTVEC_WMASK         (MTVEC_WMASK),
 .MMU_TLB             (MMU_TLB),
+.TLB_ENTRIES         (TLB_ENTRIES),
+.TLB_IDX_W           (TLB_IDX_W),
 .RESET_REGFILE       (RESET_REGFILE),
 .W_ADDR              (W_ADDR),
 .W_DATA              (W_DATA)

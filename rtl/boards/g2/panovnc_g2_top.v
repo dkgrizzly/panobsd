@@ -343,7 +343,17 @@ module panovnc_g2_top (
         .ETH_SUPPORT_GMII  (1),
         .CRYPTO_ENABLE_AES_DEC (0),
         .CRYPTO_ENABLE_CHACHA  (0),
-        .WIDE_DMA              (1)
+        .WIDE_DMA              (1),
+        .BOOT_ADDR_BITS        (10),
+        .DCACHE_INDEX_BITS     (10),
+        .ENABLE_L2             (1),
+        .L2_INDEX_BITS         (13),
+        .TLB_ENTRIES           (64),
+        .TLB_IDX_W             (6),
+        .AUD_FIFO_ADDR_W       (11),
+        .VID_FIFO_ADDR_W       (12),
+        .ETH_RX_RING_BITS      (4),
+        .ETH_TX_RING_BITS      (2)
     ) u_soc (
         .clk                (clk_50),
         .rst_n              (soc_rst_n),

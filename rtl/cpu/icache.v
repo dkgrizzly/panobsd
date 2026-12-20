@@ -72,7 +72,7 @@ module icache #(
             data_mem[{req_idx, beat_cnt}] <= mem_rdata;
             if (beat_cnt == 2'd3)
                 tag_mem[req_idx] <= req_tag;
-        end else if ((state == ST_IDLE || state == ST_MISS_DONE) && hsel && htrans[1] && hready_in) begin
+        end else if ((state == ST_IDLE || state == ST_MISS_DONE) && hready_in) begin
             data_ram_q <= data_mem[ahb_didx];
             tag_ram_q  <= tag_mem[ahb_idx];
         end

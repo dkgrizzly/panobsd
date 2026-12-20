@@ -252,8 +252,10 @@ parameter BRANCH_PREDICTOR    = 0,
 //   up to a power of two.
 parameter MTVEC_WMASK         = 32'hfffffffd,
 
-// MMU_TLB: Enable PanoBSD MIPS-style 32-entry software-managed TLB MMU.
+// MMU_TLB: Enable PanoBSD MIPS-style software-managed TLB MMU.
 parameter MMU_TLB             = 0,
+parameter TLB_ENTRIES         = 32,
+parameter TLB_IDX_W           = 5,
 
 // ----------------------------------------------------------------------------
 // Port size parameters (do not modify)

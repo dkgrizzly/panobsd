@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// PanoBSD 32-Entry MIPS-Style Software-Managed TLB MMU for Hazard3 (SPEC-001)
-// Low-area Spartan-6 architecture: shared 2-cycle CAM engine, 32x28 LUTRAM
-// storage for {PPN, flags}, 1-entry registered micro-ITLB, and registered
-// D-port translation result to eliminate combinatorial CAM paths on CPU/AHB.
+// PanoBSD 64-Entry MIPS-Style Software-Managed TLB MMU for Hazard3 (SPEC-001)
+// Low-area Spartan-6 architecture: shared 2-cycle CAM engine, LUTRAM
+// storage for {PPN, flags}, 4-entry registered micro-ITLB, and 4-entry
+// registered micro-DTLB for 1-cycle D-port user hits.
 
 `default_nettype none
 
@@ -133,14 +133,22 @@ module hazard3_mmu_tlb #(
         end
     end
 
-    // Micro-ITLB (1-entry registered cache for instruction fetch)
-    reg        utlb_i_vld;
-    reg [19:0] utlb_i_vpn;
-    reg [7:0]  utlb_i_asid;
-    reg [19:0] utlb_i_ppn;
-    reg [7:0]  utlb_i_flags;
+    // 4-entry Micro-ITLB (slot 0 0-cycle MRU + slots 1..3 1-cycle promote)
+    reg [3:0]  utlb_i_vld;
+    reg [19:0] utlb_i_vpn   [0:3];
+    reg [7:0]  utlb_i_asid  [0:3];
+    reg [19:0] utlb_i_ppn   [0:3];
+    reg [7:0]  utlb_i_flags [0:3];
     reg        i_miss_hold;
     reg [19:0] i_miss_vpn;
+
+    // 4-entry Micro-DTLB (1-cycle registered cache for data load/store)
+    reg [3:0]  utlb_d_vld;
+    reg [19:0] utlb_d_vpn   [0:3];
+    reg [7:0]  utlb_d_asid  [0:3];
+    reg [19:0] utlb_d_ppn   [0:3];
+    reg [7:0]  utlb_d_flags [0:3];
+    reg [1:0]  utlb_d_repl;
 
     // Registered D-port translation result
     reg        d_res_vld;
@@ -178,9 +186,9 @@ module hazard3_mmu_tlb #(
     // CSR combinatorial read
     always @(*) begin
         case (csr_addr)
-            CSR_MTLB_INDEX:   csr_rdata = {tlb_probe_miss, 26'd0, tlb_index};
-            CSR_MTLB_RANDOM:  csr_rdata = {27'd0, tlb_random};
-            CSR_MTLB_WIRED:   csr_rdata = {27'd0, tlb_wired};
+            CSR_MTLB_INDEX:   csr_rdata = {tlb_probe_miss, {(31-IDX_W){1'b0}}, tlb_index};
+            CSR_MTLB_RANDOM:  csr_rdata = {{(32-IDX_W){1'b0}}, tlb_random};
+            CSR_MTLB_WIRED:   csr_rdata = {{(32-IDX_W){1'b0}}, tlb_wired};
             CSR_MTLB_ENTRYHI: csr_rdata = {entryhi_vpn, 4'd0, entryhi_asid};
             CSR_MTLB_ENTRYLO: csr_rdata = {entrylo_ppn, 4'd0, entrylo_flags};
             CSR_MTLB_CMD:     csr_rdata = 32'd0;
@@ -191,11 +199,20 @@ module hazard3_mmu_tlb #(
     end
 
     // -------------------------------------------------------------------------
-    // Instruction port: fast direct segment OR 1-entry micro-ITLB OR shared CAM
+    // Instruction port: fast direct segment OR 0-cycle MRU micro-ITLB OR 1-cycle promote OR shared CAM
     // -------------------------------------------------------------------------
     wire i_direct = !tlb_en || (!i_m_mode && i_va[31]) || (i_m_mode && (i_va[31:30] == 2'b10));
-    wire utlb_i_hit = utlb_i_vld && (utlb_i_vpn == i_va[31:12]) &&
-        (utlb_i_flags[BIT_G] || (utlb_i_asid == entryhi_asid));
+    wire utlb_i_hit = utlb_i_vld[0] && (utlb_i_vpn[0] == i_va[31:12]) &&
+                      (utlb_i_flags[0][BIT_G] || (utlb_i_asid[0] == entryhi_asid));
+    wire [19:0] utlb_i_sel_ppn   = utlb_i_ppn[0];
+    wire [7:0]  utlb_i_sel_flags = utlb_i_flags[0];
+    wire [3:1] utlb_i_sec_match = {
+        utlb_i_vld[3] && (utlb_i_vpn[3] == i_va[31:12]) && (utlb_i_flags[3][BIT_G] || (utlb_i_asid[3] == entryhi_asid)),
+        utlb_i_vld[2] && (utlb_i_vpn[2] == i_va[31:12]) && (utlb_i_flags[2][BIT_G] || (utlb_i_asid[2] == entryhi_asid)),
+        utlb_i_vld[1] && (utlb_i_vpn[1] == i_va[31:12]) && (utlb_i_flags[1][BIT_G] || (utlb_i_asid[1] == entryhi_asid))
+    };
+    wire utlb_i_sec_hit = |utlb_i_sec_match;
+    wire utlb_i_promote = i_req && !i_direct && !utlb_i_hit && !i_miss_match && utlb_i_sec_hit;
     wire i_miss_match = i_miss_hold && (i_miss_vpn == i_va[31:12]);
 
     assign i_stall = i_req && !i_direct && !utlb_i_hit && !i_miss_match;
@@ -220,14 +237,14 @@ module hazard3_mmu_tlb #(
                     i_reason = REASON_SEG;
                 end
             end else if (utlb_i_hit) begin
-                if (!utlb_i_flags[BIT_V]) begin
+                if (!utlb_i_sel_flags[BIT_V]) begin
                     i_fault  = 1'b1;
                     i_reason = REASON_INVALID;
-                end else if ((!i_m_mode && !utlb_i_flags[BIT_U]) || !utlb_i_flags[BIT_X]) begin
+                end else if ((!i_m_mode && !utlb_i_sel_flags[BIT_U]) || !utlb_i_sel_flags[BIT_X]) begin
                     i_fault  = 1'b1;
                     i_reason = REASON_PERM;
                 end else begin
-                    i_pa = {utlb_i_ppn, i_va[11:0]};
+                    i_pa = {utlb_i_sel_ppn, i_va[11:0]};
                 end
             end else if (i_miss_match) begin
                 i_fault  = 1'b1;
@@ -359,8 +376,63 @@ module hazard3_mmu_tlb #(
         end
     end
 
-    wire need_d_lookup = d_req && !d_direct && !d_res_vld && !d_abort;
-    wire need_i_lookup = i_req && !i_direct && !utlb_i_hit && !i_miss_match;
+    // 4-entry micro-DTLB lookup for 1-cycle user data hits
+    wire [3:0] utlb_d_match = {
+        utlb_d_vld[3] && (utlb_d_vpn[3] == d_va[31:12]) && (utlb_d_flags[3][BIT_G] || (utlb_d_asid[3] == entryhi_asid)),
+        utlb_d_vld[2] && (utlb_d_vpn[2] == d_va[31:12]) && (utlb_d_flags[2][BIT_G] || (utlb_d_asid[2] == entryhi_asid)),
+        utlb_d_vld[1] && (utlb_d_vpn[1] == d_va[31:12]) && (utlb_d_flags[1][BIT_G] || (utlb_d_asid[1] == entryhi_asid)),
+        utlb_d_vld[0] && (utlb_d_vpn[0] == d_va[31:12]) && (utlb_d_flags[0][BIT_G] || (utlb_d_asid[0] == entryhi_asid))
+    };
+    wire utlb_d_hit = |utlb_d_match;
+    reg [19:0] utlb_d_sel_ppn;
+    reg [7:0]  utlb_d_sel_flags;
+    always @(*) begin
+        utlb_d_sel_ppn   = utlb_d_ppn[0];
+        utlb_d_sel_flags = utlb_d_flags[0];
+        if (utlb_d_match[1]) begin
+            utlb_d_sel_ppn   = utlb_d_ppn[1];
+            utlb_d_sel_flags = utlb_d_flags[1];
+        end else if (utlb_d_match[2]) begin
+            utlb_d_sel_ppn   = utlb_d_ppn[2];
+            utlb_d_sel_flags = utlb_d_flags[2];
+        end else if (utlb_d_match[3]) begin
+            utlb_d_sel_ppn   = utlb_d_ppn[3];
+            utlb_d_sel_flags = utlb_d_flags[3];
+        end
+    end
+
+    reg [19:0] utlb_d_eval_ppn;
+    reg        utlb_d_eval_fault;
+    reg [3:0]  utlb_d_eval_reason;
+    always @(*) begin
+        utlb_d_eval_ppn    = 20'd0;
+        utlb_d_eval_fault  = 1'b0;
+        utlb_d_eval_reason = REASON_NONE;
+        if (!utlb_d_sel_flags[BIT_V]) begin
+            utlb_d_eval_fault  = 1'b1;
+            utlb_d_eval_reason = REASON_INVALID;
+        end else if (!d_m_mode && !utlb_d_sel_flags[BIT_U]) begin
+            utlb_d_eval_fault  = 1'b1;
+            utlb_d_eval_reason = REASON_PERM;
+        end else if (!d_write && !utlb_d_sel_flags[BIT_R]) begin
+            utlb_d_eval_fault  = 1'b1;
+            utlb_d_eval_reason = REASON_PERM;
+        end else if (d_write && !utlb_d_sel_flags[BIT_W]) begin
+            utlb_d_eval_fault  = 1'b1;
+            utlb_d_eval_reason = REASON_PERM;
+        end else if (d_write && !utlb_d_sel_flags[BIT_D]) begin
+            utlb_d_eval_fault  = 1'b1;
+            utlb_d_eval_reason = REASON_MOD;
+        end else begin
+            if (!utlb_d_sel_flags[BIT_C] && (utlb_d_sel_ppn[19:16] == 4'h4))
+                utlb_d_eval_ppn = {4'h6, utlb_d_sel_ppn[15:0]};
+            else
+                utlb_d_eval_ppn = utlb_d_sel_ppn;
+        end
+    end
+
+    wire need_d_lookup = d_req && !d_direct && !utlb_d_hit && !d_res_vld && !d_abort;
+    wire need_i_lookup = i_req && !i_direct && !utlb_i_hit && !utlb_i_sec_hit && !i_miss_match;
 
     // -------------------------------------------------------------------------
     // Synchronous state machine, CSR updates, LUTRAM writes, and fault capture
@@ -380,11 +452,19 @@ module hazard3_mmu_tlb #(
             tlb_status     <= 7'd0;
             tlb_present    <= {NUM_ENTRIES{1'b0}};
             tlb_g          <= {NUM_ENTRIES{1'b0}};
-            utlb_i_vld     <= 1'b0;
-            utlb_i_vpn     <= 20'd0;
-            utlb_i_asid    <= 8'd0;
-            utlb_i_ppn     <= 20'd0;
-            utlb_i_flags   <= 8'd0;
+            utlb_i_vld     <= 4'd0;
+            utlb_d_vld     <= 4'd0;
+            utlb_d_repl    <= 2'd0;
+            for (sk = 0; sk < 4; sk = sk + 1) begin
+                utlb_i_vpn[sk]   <= 20'd0;
+                utlb_i_asid[sk]  <= 8'd0;
+                utlb_i_ppn[sk]   <= 20'd0;
+                utlb_i_flags[sk] <= 8'd0;
+                utlb_d_vpn[sk]   <= 20'd0;
+                utlb_d_asid[sk]  <= 8'd0;
+                utlb_d_ppn[sk]   <= 20'd0;
+                utlb_d_flags[sk] <= 8'd0;
+            end
             i_miss_hold    <= 1'b0;
             i_miss_vpn     <= 20'd0;
             d_res_vld      <= 1'b0;
@@ -416,7 +496,7 @@ module hazard3_mmu_tlb #(
             if (i_miss_ack)
                 i_miss_hold <= 1'b0;
 
-            // Consume, abort, or 1-cycle latch direct D-port segment translation
+            // Consume, abort, or 1-cycle latch direct / micro-DTLB translation
             if (d_consume || d_abort || tlb_inval_now) begin
                 d_res_vld <= 1'b0;
             end else if (d_req && !d_res_vld && d_direct) begin
@@ -424,12 +504,40 @@ module hazard3_mmu_tlb #(
                 d_res_pa     <= d_direct_pa;
                 d_res_fault  <= d_direct_fault;
                 d_res_reason <= d_direct_reason;
+            end else if (d_req && !d_res_vld && utlb_d_hit) begin
+                d_res_vld    <= 1'b1;
+                d_res_pa     <= {utlb_d_eval_ppn, d_va[11:0]};
+                d_res_fault  <= utlb_d_eval_fault;
+                d_res_reason <= utlb_d_eval_reason;
             end
 
-            // Invalidate micro-ITLB and I-miss cache on TLB/CTRL/ASID updates
+            // Invalidate micro-ITLB, micro-DTLB and I-miss cache on TLB/CTRL/ASID updates
             if (tlb_inval_now) begin
-                utlb_i_vld  <= 1'b0;
+                utlb_i_vld  <= 4'd0;
+                utlb_d_vld  <= 4'd0;
                 i_miss_hold <= 1'b0;
+            end else if (utlb_i_promote && !((eng_state == ENG_READ) && (eng_req_q == REQ_I) && eng_hit_any)) begin
+                // 1-cycle swap of matching secondary slot into MRU slot 0
+                utlb_i_vld[0] <= 1'b1;
+                if (utlb_i_sec_match[1]) begin
+                    utlb_i_vld[1]   <= utlb_i_vld[0];
+                    utlb_i_vpn[0]   <= utlb_i_vpn[1];   utlb_i_vpn[1]   <= utlb_i_vpn[0];
+                    utlb_i_asid[0]  <= utlb_i_asid[1];  utlb_i_asid[1]  <= utlb_i_asid[0];
+                    utlb_i_ppn[0]   <= utlb_i_ppn[1];   utlb_i_ppn[1]   <= utlb_i_ppn[0];
+                    utlb_i_flags[0] <= utlb_i_flags[1]; utlb_i_flags[1] <= utlb_i_flags[0];
+                end else if (utlb_i_sec_match[2]) begin
+                    utlb_i_vld[2]   <= utlb_i_vld[0];
+                    utlb_i_vpn[0]   <= utlb_i_vpn[2];   utlb_i_vpn[2]   <= utlb_i_vpn[0];
+                    utlb_i_asid[0]  <= utlb_i_asid[2];  utlb_i_asid[2]  <= utlb_i_asid[0];
+                    utlb_i_ppn[0]   <= utlb_i_ppn[2];   utlb_i_ppn[2]   <= utlb_i_ppn[0];
+                    utlb_i_flags[0] <= utlb_i_flags[2]; utlb_i_flags[2] <= utlb_i_flags[0];
+                end else begin
+                    utlb_i_vld[3]   <= utlb_i_vld[0];
+                    utlb_i_vpn[0]   <= utlb_i_vpn[3];   utlb_i_vpn[3]   <= utlb_i_vpn[0];
+                    utlb_i_asid[0]  <= utlb_i_asid[3];  utlb_i_asid[3]  <= utlb_i_asid[0];
+                    utlb_i_ppn[0]   <= utlb_i_ppn[3];   utlb_i_ppn[3]   <= utlb_i_ppn[0];
+                    utlb_i_flags[0] <= utlb_i_flags[3]; utlb_i_flags[3] <= utlb_i_flags[0];
+                end
             end
 
             // Shared 2-cycle CAM engine (TLBP has highest priority and preempts speculative I-lookups)
@@ -486,6 +594,14 @@ module hazard3_mmu_tlb #(
                             tlb_probe_miss <= 1'b1;
                         end
                     end else if (eng_req_q == REQ_D) begin
+                        if (!tlb_inval_now && eng_hit_any) begin
+                            utlb_d_vld[utlb_d_repl]   <= 1'b1;
+                            utlb_d_vpn[utlb_d_repl]   <= eng_vpn_q;
+                            utlb_d_asid[utlb_d_repl]  <= eng_asid_q;
+                            utlb_d_ppn[utlb_d_repl]   <= eng_lo_ppn;
+                            utlb_d_flags[utlb_d_repl] <= eng_lo_flags;
+                            utlb_d_repl               <= utlb_d_repl + 2'd1;
+                        end
                         if (d_req && !d_abort) begin
                             d_res_vld    <= 1'b1;
                             d_res_pa     <= {d_eval_ppn, eng_va_lo_q};
@@ -495,11 +611,26 @@ module hazard3_mmu_tlb #(
                     end else if (eng_req_q == REQ_I) begin
                         if (!tlb_inval_now) begin
                             if (eng_hit_any) begin
-                                utlb_i_vld   <= 1'b1;
-                                utlb_i_vpn   <= eng_vpn_q;
-                                utlb_i_asid  <= eng_asid_q;
-                                utlb_i_ppn   <= eng_lo_ppn;
-                                utlb_i_flags <= eng_lo_flags;
+                                utlb_i_vld[3]   <= utlb_i_vld[2];
+                                utlb_i_vpn[3]   <= utlb_i_vpn[2];
+                                utlb_i_asid[3]  <= utlb_i_asid[2];
+                                utlb_i_ppn[3]   <= utlb_i_ppn[2];
+                                utlb_i_flags[3] <= utlb_i_flags[2];
+                                utlb_i_vld[2]   <= utlb_i_vld[1];
+                                utlb_i_vpn[2]   <= utlb_i_vpn[1];
+                                utlb_i_asid[2]  <= utlb_i_asid[1];
+                                utlb_i_ppn[2]   <= utlb_i_ppn[1];
+                                utlb_i_flags[2] <= utlb_i_flags[1];
+                                utlb_i_vld[1]   <= utlb_i_vld[0];
+                                utlb_i_vpn[1]   <= utlb_i_vpn[0];
+                                utlb_i_asid[1]  <= utlb_i_asid[0];
+                                utlb_i_ppn[1]   <= utlb_i_ppn[0];
+                                utlb_i_flags[1] <= utlb_i_flags[0];
+                                utlb_i_vld[0]   <= 1'b1;
+                                utlb_i_vpn[0]   <= eng_vpn_q;
+                                utlb_i_asid[0]  <= eng_asid_q;
+                                utlb_i_ppn[0]   <= eng_lo_ppn;
+                                utlb_i_flags[0] <= eng_lo_flags;
                             end else if (i_req && (i_va[31:12] == eng_vpn_q)) begin
                                 i_miss_hold <= 1'b1;
                                 i_miss_vpn  <= eng_vpn_q;

@@ -171,7 +171,6 @@ module tb_g2_dual_head;
         .aud_i2s_hsel(), .aud_i2s_hrdata(32'd0), .aud_i2s_hreadyout(1'b1), .aud_i2s_hresp(1'b0),
         .eth_hsel(), .eth_hrdata(32'd0), .eth_hreadyout(1'b1), .eth_hresp(1'b0),
         .usb_hsel(), .usb_hrdata(32'd0), .usb_hreadyout(1'b1), .usb_hresp(1'b0),
-        .scratch_hsel(), .scratch_hrdata(32'd0), .scratch_hreadyout(1'b1), .scratch_hresp(1'b0),
         .vga_hsel(), .vga_hrdata(32'd0), .vga_hreadyout(1'b1), .vga_hresp(1'b0),
         .crypto_hsel(), .crypto_hrdata(32'd0), .crypto_hreadyout(1'b1), .crypto_hresp(1'b0),
         .vid0_mem_req(vid0_req), .vid0_mem_we(vid0_we), .vid0_mem_burst(vid0_burst), .vid0_mem_stream(2'd0),

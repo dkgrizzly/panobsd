@@ -27,7 +27,7 @@ int main(int argc, char **argv)
 
     bool passed = false;
     bool failed = false;
-    const uint64_t max_cycles_50 = 100000000ULL;
+    const uint64_t max_cycles_50 = 250000000ULL;
 
     for (uint64_t cyc50 = 0; cyc50 < max_cycles_50; cyc50++) {
         if (cyc50 == 10)

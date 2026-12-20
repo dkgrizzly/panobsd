@@ -111,10 +111,6 @@ module tb_caches;
         .usb_hrdata        (32'd0),
         .usb_hreadyout     (1'b1),
         .usb_hresp         (1'b0),
-        .scratch_hsel      (),
-        .scratch_hrdata    (32'd0),
-        .scratch_hreadyout (1'b1),
-        .scratch_hresp     (1'b0),
         .vga_hsel          (),
         .vga_hrdata        (32'd0),
         .vga_hreadyout     (1'b1),
@@ -214,7 +210,7 @@ module tb_caches;
         .haddr(d_haddr), .hwdata(d_hwdata), .hready_in(d_hready),
         .hrdata(dc_hrdata), .hreadyout(dc_hreadyout), .hresp(dc_hresp),
         .flush(flush_d),
-        .mem_req(dc_mem_req), .mem_we(dc_mem_we), .mem_burst(dc_mem_burst),
+        .mem_req(dc_mem_req), .mem_we(dc_mem_we), .mem_burst(dc_mem_burst), .mem_uncached(),
         .mem_addr(dc_mem_addr), .mem_wdata(dc_mem_wdata), .mem_wstrb(dc_mem_wstrb),
         .mem_rdata(dc_mem_rdata), .mem_rvalid(dc_mem_rvalid), .mem_ready(dc_mem_ready)
     );

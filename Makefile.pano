@@ -87,6 +87,7 @@ SOC_SRCS       := \
 	rtl/cpu/hazard3_mmu_tlb.v \
 	rtl/cpu/icache.v \
 	rtl/cpu/dcache.v \
+	rtl/cpu/l2_cache.v \
 	rtl/cpu/ahb_interconnect.v \
 	rtl/mem/boot_sram.v \
 	rtl/mem/spi_master.v \
@@ -184,9 +185,9 @@ boot-rom: $(BUILD_DIR)
 		-o $(BUILD_DIR)/boot.elf
 	$(RV_OBJCOPY) -O binary $(BUILD_DIR)/boot.elf $(BUILD_DIR)/boot.bin
 	$(RV_SIZE) $(BUILD_DIR)/boot.elf
-	@test $$(stat -c%s $(BUILD_DIR)/boot.bin) -le 8192 || \
-		(echo "ERROR: boot.bin exceeds 8192 bytes" && exit 1)
-	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/boot.bin -o $(BUILD_DIR)/boot.hex --words 2048
+	@test $$(stat -c%s $(BUILD_DIR)/boot.bin) -le 4096 || \
+		(echo "ERROR: boot.bin exceeds 4096 bytes" && exit 1)
+	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/boot.bin -o $(BUILD_DIR)/boot.hex --words 1024
 
 smoke-g2-sim: $(BUILD_DIR)
 	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_smoke_g2.vvp \
@@ -200,6 +201,10 @@ test-caches: $(BUILD_DIR)
 		rtl/cpu/icache.v rtl/cpu/dcache.v rtl/cpu/ahb_interconnect.v \
 		sim/models/sim_ram.v sim/tb/tb_caches.v
 	$(VVP) $(BUILD_DIR)/tb_caches.vvp
+	$(IVERILOG) -g2012 -Wall -o $(BUILD_DIR)/tb_l2_cache.vvp \
+		rtl/cpu/icache.v rtl/cpu/dcache.v rtl/cpu/l2_cache.v rtl/cpu/ahb_interconnect.v \
+		sim/models/sim_ram.v sim/tb/tb_l2_cache.v
+	$(VVP) $(BUILD_DIR)/tb_l2_cache.vvp
 
 test-periph: $(BUILD_DIR)
 	$(IVERILOG) -g2012 -Wall -o $(BUILD_DIR)/tb_periph.vvp \
@@ -237,9 +242,9 @@ $(BUILD_DIR)/test_m1_mmu.hex: $(BUILD_DIR) boot/test_m1_mmu/test_m1.ld boot/test
 		-lgcc -o $(BUILD_DIR)/test_m1_mmu.elf
 	$(RV_OBJCOPY) -O binary $(BUILD_DIR)/test_m1_mmu.elf $(BUILD_DIR)/test_m1_mmu.bin
 	$(RV_SIZE) $(BUILD_DIR)/test_m1_mmu.elf
-	@test $$(stat -c%s $(BUILD_DIR)/test_m1_mmu.bin) -le 8192 || \
-		(echo "ERROR: test_m1_mmu.bin exceeds 8192 bytes" && exit 1)
-	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/test_m1_mmu.bin -o $(BUILD_DIR)/test_m1_mmu.hex --words 2048
+	@test $$(stat -c%s $(BUILD_DIR)/test_m1_mmu.bin) -le 4096 || \
+		(echo "ERROR: test_m1_mmu.bin exceeds 4096 bytes" && exit 1)
+	$(PYTHON) tools/bin2hex32.py $(BUILD_DIR)/test_m1_mmu.bin -o $(BUILD_DIR)/test_m1_mmu.hex --words 1024
 	@printf "00000000\n" > $(BUILD_DIR)/flash_empty.hex
 
 test-m1-verilator: $(BUILD_DIR)/test_m1_mmu.hex sim/verilator/soc_g2_sim_top.v sim/verilator/tb_soc_m1_mmu.cpp
@@ -622,7 +627,7 @@ soc-g2-bit: soc-g2-synth
 	set -e; source "$(ISE_SETTINGS)" >/dev/null 2>&1; \
 	cd $(BUILD_DIR) && \
 	ngdbuild -aul -p $(G2_PART) -uc ../constraints/pano_g2.ucf panovnc_g2_top.edif panovnc_g2_top.ngd && \
-	map -p $(G2_PART) -pr b -ol high -xe n -mt 2 -w -o panovnc_g2_top_map.ncd panovnc_g2_top.ngd panovnc_g2_top.pcf && \
+	map -p $(G2_PART) -pr b -ol high -xe n -register_duplication on -t 2 -mt 2 -w -o panovnc_g2_top_map.ncd panovnc_g2_top.ngd panovnc_g2_top.pcf && \
 	par -ol high -xe n -mt 4 -w panovnc_g2_top_map.ncd panovnc_g2_top.ncd panovnc_g2_top.pcf && \
 	trce -v 3 -s 2 -n 3 -fastpaths panovnc_g2_top.ncd panovnc_g2_top.pcf -o panovnc_g2_top.twr && \
 	bitgen -w -g Binary:Yes -g StartupClk:Cclk -g ConfigRate:26 -g Compress panovnc_g2_top.ncd panovnc_g2_top.bit panovnc_g2_top.pcf && \

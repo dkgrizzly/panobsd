@@ -5,7 +5,7 @@ ENTRY(_start)
 
 MEMORY
 {
-    BOOT_RAM (rx)  : ORIGIN = 0x00000000, LENGTH = 8K
+    BOOT_RAM (rx)  : ORIGIN = 0x00000000, LENGTH = 4K
     KSEG0    (rwx) : ORIGIN = 0x80010000, LENGTH = 128K
 }
 

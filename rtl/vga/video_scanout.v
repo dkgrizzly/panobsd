@@ -6,8 +6,9 @@
 `timescale 1ns / 1ps
 
 module video_scanout #(
-    parameter integer MEM_ADDR_W = 25,
-    parameter integer WIDE_DMA   = 0
+    parameter integer MEM_ADDR_W  = 25,
+    parameter integer WIDE_DMA    = 0,
+    parameter integer FIFO_ADDR_W = 10
 ) (
     input  wire                  clk,         // SoC bus & DRAM DMA clock domain
     input  wire                  rst_n,
@@ -55,7 +56,7 @@ module video_scanout #(
     output reg                   vblank_pulse,
     output reg                   overrun_pulse,
     output reg  [7:0]            frame_cnt,
-    output wire                  dma_urgent,
+    output reg                   dma_urgent,
 
     // Master DMA Read Interface (clk domain -> ahb_interconnect)
     output reg                   vid_mem_req,
@@ -80,27 +81,35 @@ module video_scanout #(
     output reg  [7:0]            vid_b
 );
 
+    localparam integer FIFO_DEPTH = (1 << FIFO_ADDR_W);
+    localparam integer PAIR_W     = FIFO_ADDR_W;
+    localparam integer LO_W       = 5;
+    localparam integer HI_W       = PAIR_W - LO_W;
+    localparam [FIFO_ADDR_W:0] FIFO_ZERO_PTR = {(FIFO_ADDR_W+1){1'b0}};
+    localparam [FIFO_ADDR_W:0] FIFO_ONE_PTR  = {{FIFO_ADDR_W{1'b0}}, 1'b1};
+    localparam [FIFO_ADDR_W:0] FIFO_TWO_PTR  = {{(FIFO_ADDR_W-1){1'b0}}, 2'd2};
+
     assign vid_mem_we    = 1'b0;
     assign vid_mem_wdata = 32'd0;
     assign vid_mem_wstrb = 4'b0000;
 
-    function [9:0] gray2bin10;
-        input [9:0] g;
+    function [PAIR_W-1:0] gray2bin_pair;
+        input [PAIR_W-1:0] g;
         integer idx;
         begin
-            gray2bin10[9] = g[9];
-            for (idx = 8; idx >= 0; idx = idx - 1)
-                gray2bin10[idx] = gray2bin10[idx + 1] ^ g[idx];
+            gray2bin_pair[PAIR_W-1] = g[PAIR_W-1];
+            for (idx = PAIR_W - 2; idx >= 0; idx = idx - 1)
+                gray2bin_pair[idx] = gray2bin_pair[idx + 1] ^ g[idx];
         end
     endfunction
 
-    function [4:0] gray2bin5;
-        input [4:0] g;
+    function [HI_W-1:0] gray2bin_hi;
+        input [HI_W-1:0] g;
         integer idx;
         begin
-            gray2bin5[4] = g[4];
-            for (idx = 3; idx >= 0; idx = idx - 1)
-                gray2bin5[idx] = gray2bin5[idx + 1] ^ g[idx];
+            gray2bin_hi[HI_W-1] = g[HI_W-1];
+            for (idx = HI_W - 2; idx >= 0; idx = idx - 1)
+                gray2bin_hi[idx] = gray2bin_hi[idx + 1] ^ g[idx];
         end
     endfunction
 
@@ -194,21 +203,23 @@ module video_scanout #(
     // =========================================================================
     // Dual-Clock BRAM Instances (Scanout FIFO + 64x64 Cursor Sprite)
     // =========================================================================
-    reg         fifo_wr_en      = 1'b0;
-    reg         fifo_wr_wide    = 1'b0;
-    reg  [9:0]  fifo_wr_addr    = 10'd0;
-    reg  [10:0] wr_ptr_q        = 11'd0;
-    reg  [9:0]  wr_pair_gray_q  = 10'd0;
-    reg  [31:0] fifo_wr_data    = 32'd0;
-    reg  [31:0] fifo_wr_data_hi = 32'd0;
+    reg                  fifo_wr_en      = 1'b0;
+    reg                  fifo_wr_wide    = 1'b0;
+    reg  [FIFO_ADDR_W-1:0] fifo_wr_addr  = {FIFO_ADDR_W{1'b0}};
+    reg  [FIFO_ADDR_W:0]   wr_ptr_q      = FIFO_ZERO_PTR;
+    reg  [PAIR_W-1:0]      wr_pair_gray_q = {PAIR_W{1'b0}};
+    reg  [31:0]            fifo_wr_data    = 32'd0;
+    reg  [31:0]            fifo_wr_data_hi = 32'd0;
 
-    wire        fifo_rd_en_s0;
-    reg         fifo_rd_en_s0b = 1'b0;
-    reg  [10:0] rd_ptr_q       = 11'd0;
-    reg  [9:0]  rd_pair_gray_q = 10'd0;
-    wire [31:0] fifo_rd_data;
+    wire                   fifo_rd_en_s0;
+    reg                    fifo_rd_en_s0b = 1'b0;
+    reg  [FIFO_ADDR_W:0]   rd_ptr_q       = FIFO_ZERO_PTR;
+    reg  [PAIR_W-1:0]      rd_pair_gray_q = {PAIR_W{1'b0}};
+    wire [31:0]            fifo_rd_data;
 
-    dp_bram_1024x32_cdc u_scan_fifo (
+    dp_bram_1024x32_cdc #(
+        .ADDR_W (FIFO_ADDR_W)
+    ) u_scan_fifo (
         .wr_clk     (clk),
         .wr_en      (fifo_wr_en),
         .wr_wide    (fifo_wr_wide),
@@ -217,7 +228,7 @@ module video_scanout #(
         .wr_data_hi (fifo_wr_data_hi),
         .rd_clk     (pix_clk),
         .rd_en      (fifo_rd_en_s0b),
-        .rd_addr    (rd_ptr_q[9:0]),
+        .rd_addr    (rd_ptr_q[FIFO_ADDR_W-1:0]),
         .rd_data    (fifo_rd_data)
     );
 
@@ -239,33 +250,33 @@ module video_scanout #(
     );
 
     // =========================================================================
-    // CDC FIFO Pointers & Frame Sync Flags (pair-wise 10-bit Gray for 64b wr)
+    // CDC FIFO Pointers & Frame Sync Flags (pair-wise Gray for 64b wr)
     // =========================================================================
-    (* ASYNC_REG = "TRUE" *) reg [9:0] wr_gray_s0 = 10'd0, wr_gray_s1 = 10'd0;
-    (* ASYNC_REG = "TRUE" *) reg [9:0] rd_gray_s0 = 10'd0, rd_gray_s1 = 10'd0;
+    (* ASYNC_REG = "TRUE" *) reg [PAIR_W-1:0] wr_gray_s0 = {PAIR_W{1'b0}}, wr_gray_s1 = {PAIR_W{1'b0}};
+    (* ASYNC_REG = "TRUE" *) reg [PAIR_W-1:0] rd_gray_s0 = {PAIR_W{1'b0}}, rd_gray_s1 = {PAIR_W{1'b0}};
 
-    reg [4:0]  wr_bin_hi_q     = 5'd0;
-    reg [4:0]  wr_gray_lo_q    = 5'd0;
-    reg        wr_lo_top2_q    = 1'b0;
-    reg [10:0] wr_ptr_sync_q   = 11'd0;
-    reg        rd_en_s1        = 1'b0;
-    reg        fifo_empty_s1   = 1'b0;
-    reg        frame_sync_pix  = 1'b1;
-    reg        in_vblank_pix   = 1'b1;
-    reg        overrun_tog_pix = 1'b0;
+    reg [HI_W-1:0]        wr_bin_hi_q     = {HI_W{1'b0}};
+    reg [LO_W-1:0]        wr_gray_lo_q    = {LO_W{1'b0}};
+    reg                   wr_lo_top2_q    = 1'b0;
+    reg [FIFO_ADDR_W:0]   wr_ptr_sync_q   = FIFO_ZERO_PTR;
+    reg                   rd_en_s1        = 1'b0;
+    reg                   fifo_empty_s1   = 1'b0;
+    reg                   frame_sync_pix  = 1'b1;
+    reg                   in_vblank_pix   = 1'b1;
+    reg                   overrun_tog_pix = 1'b0;
 
     always @(posedge pix_clk or negedge pix_rst_n) begin
         if (!pix_rst_n) begin
-            wr_gray_s0    <= 10'd0;
-            wr_gray_s1    <= 10'd0;
-            wr_bin_hi_q   <= 5'd0;
-            wr_gray_lo_q  <= 5'd0;
+            wr_gray_s0    <= {PAIR_W{1'b0}};
+            wr_gray_s1    <= {PAIR_W{1'b0}};
+            wr_bin_hi_q   <= {HI_W{1'b0}};
+            wr_gray_lo_q  <= {LO_W{1'b0}};
             wr_lo_top2_q  <= 1'b0;
-            wr_ptr_sync_q <= 11'd0;
+            wr_ptr_sync_q <= FIFO_ZERO_PTR;
         end else begin
             wr_gray_s0    <= wr_pair_gray_q;
             wr_gray_s1    <= wr_gray_s0;
-            wr_bin_hi_q   <= gray2bin5(wr_gray_s1[9:5]);
+            wr_bin_hi_q   <= gray2bin_hi(wr_gray_s1[PAIR_W-1:LO_W]);
             wr_gray_lo_q  <= wr_gray_s1[4:0];
             wr_lo_top2_q  <= wr_gray_s1[4] ^ wr_gray_s1[3];
             wr_ptr_sync_q <= {
@@ -280,18 +291,20 @@ module video_scanout #(
         end
     end
 
+    reg [FIFO_ADDR_W:0] rd_ptr_sync_clk_q = FIFO_ZERO_PTR;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            rd_gray_s0 <= 10'd0;
-            rd_gray_s1 <= 10'd0;
+            rd_gray_s0        <= {PAIR_W{1'b0}};
+            rd_gray_s1        <= {PAIR_W{1'b0}};
+            rd_ptr_sync_clk_q <= FIFO_ZERO_PTR;
         end else begin
-            rd_gray_s0 <= rd_pair_gray_q;
-            rd_gray_s1 <= rd_gray_s0;
+            rd_gray_s0        <= rd_pair_gray_q;
+            rd_gray_s1        <= rd_gray_s0;
+            rd_ptr_sync_clk_q <= {gray2bin_pair(rd_gray_s1), 1'b0};
         end
     end
-    wire [10:0] rd_ptr_sync_clk = {gray2bin10(rd_gray_s1), 1'b0};
-    wire [10:0] fifo_used_clk   = wr_ptr_q - rd_ptr_sync_clk;
-    wire [10:0] fifo_free_clk   = 11'd1024 - fifo_used_clk;
+    wire [FIFO_ADDR_W:0] fifo_used_clk = wr_ptr_q - rd_ptr_sync_clk_q;
+    wire [FIFO_ADDR_W:0] fifo_free_clk = FIFO_DEPTH[FIFO_ADDR_W:0] - fifo_used_clk;
 
     // =========================================================================
     // CRTC + 3-Stage Pixel & Cursor Compositor Pipeline (pix_clk domain)
@@ -325,7 +338,7 @@ module video_scanout #(
                            (act_fmt_rgb888 || h_zero_q ||
                             (act_fmt_pal8 ? (virt_x_lo_s0 == 2'b00) : !virt_x_lo_s0[0]));
 
-    wire [10:0] rd_ptr_next = rd_ptr_q + 11'd1;
+    wire [FIFO_ADDR_W:0] rd_ptr_next = rd_ptr_q + FIFO_ONE_PTR;
 
     // Pipeline Stage 0b Registers (isolates BRAM controls from CRTC comparators)
     reg        v_sync_rst_s0b = 1'b1;
@@ -353,6 +366,21 @@ module video_scanout #(
     reg        cur_hit_s1  = 1'b0;
     reg [11:0] h_cnt_s1    = 12'd0;
     reg [11:0] h_act_s1    = 12'd640;
+
+    // Pipeline Stage 1a Registers (isolates 16 KB FIFO BRAM mux before unpacker)
+    reg        de_s1a           = 1'b0;
+    reg        hsync_s1a        = 1'b0;
+    reg        vsync_s1a        = 1'b0;
+    reg        blank_s1a        = 1'b0;
+    reg        test_pat_s1a     = 1'b0;
+    reg        fmt_s1a          = 1'b0;
+    reg        fmt8_s1a         = 1'b0;
+    reg [1:0]  lane_s1a         = 2'b00;
+    reg        cur_hit_s1a      = 1'b0;
+    reg [7:0]  cur_idx_s1a      = 8'd0;
+    reg [11:0] h_cnt_s1a        = 12'd0;
+    reg [11:0] h_act_s1a        = 12'd640;
+    reg [31:0] fifo_rd_data_s1a = 32'd0;
 
     // Pipeline Stage 1b Registers (decouples cursor & fb BRAM reads from palette BRAMs)
     reg        de_s1b         = 1'b0;
@@ -424,36 +452,36 @@ module video_scanout #(
     reg [23:0] cur_rgb_s3b   = 24'd0;
     reg [23:0] blend_rgb_s3b = 24'd0;
 
-    // RGB565 & 8bpp palette lane select & Test pattern generator (Stage 1 -> Stage 2)
-    wire [15:0] p16_s1  = lane_s1[0] ? fifo_rd_data[31:16] : fifo_rd_data[15:0];
-    wire [23:0] rgb565_unpacked_s1 = {
-        p16_s1[15:11], p16_s1[15:13],
-        p16_s1[10:5],  p16_s1[10:9],
-        p16_s1[4:0],   p16_s1[4:2]
+    // RGB565 & 8bpp palette lane select & Test pattern generator (Stage 1a -> Stage 1b)
+    wire [15:0] p16_s1a = lane_s1a[0] ? fifo_rd_data_s1a[31:16] : fifo_rd_data_s1a[15:0];
+    wire [23:0] rgb565_unpacked_s1a = {
+        p16_s1a[15:11], p16_s1a[15:13],
+        p16_s1a[10:5],  p16_s1a[10:9],
+        p16_s1a[4:0],   p16_s1a[4:2]
     };
-    reg  [7:0]  p8_s1;
+    reg  [7:0]  p8_s1a;
     always @(*) begin
-        case (lane_s1)
-            2'd0:    p8_s1 = fifo_rd_data[7:0];
-            2'd1:    p8_s1 = fifo_rd_data[15:8];
-            2'd2:    p8_s1 = fifo_rd_data[23:16];
-            default: p8_s1 = fifo_rd_data[31:24];
+        case (lane_s1a)
+            2'd0:    p8_s1a = fifo_rd_data_s1a[7:0];
+            2'd1:    p8_s1a = fifo_rd_data_s1a[15:8];
+            2'd2:    p8_s1a = fifo_rd_data_s1a[23:16];
+            default: p8_s1a = fifo_rd_data_s1a[31:24];
         endcase
     end
 
     // 8 crisp SMPTE-style bars (64 px wide on VGA) with zero division
-    wire [2:0] tp_bar_idx = h_cnt_s1[8:6];
-    reg [23:0] tp_rgb_s1;
+    wire [2:0] tp_bar_idx = h_cnt_s1a[8:6];
+    reg [23:0] tp_rgb_s1a;
     always @(*) begin
         case (tp_bar_idx)
-            3'd0: tp_rgb_s1 = 24'hFF_FF_FF;
-            3'd1: tp_rgb_s1 = 24'hFF_FF_00;
-            3'd2: tp_rgb_s1 = 24'h00_FF_FF;
-            3'd3: tp_rgb_s1 = 24'h00_FF_00;
-            3'd4: tp_rgb_s1 = 24'hFF_00_FF;
-            3'd5: tp_rgb_s1 = 24'hFF_00_00;
-            3'd6: tp_rgb_s1 = 24'h00_00_FF;
-            default: tp_rgb_s1 = 24'h18_24_36;
+            3'd0: tp_rgb_s1a = 24'hFF_FF_FF;
+            3'd1: tp_rgb_s1a = 24'hFF_FF_00;
+            3'd2: tp_rgb_s1a = 24'h00_FF_FF;
+            3'd3: tp_rgb_s1a = 24'h00_FF_00;
+            3'd4: tp_rgb_s1a = 24'hFF_00_FF;
+            3'd5: tp_rgb_s1a = 24'hFF_00_00;
+            3'd6: tp_rgb_s1a = 24'h00_00_FF;
+            default: tp_rgb_s1a = 24'h18_24_36;
         endcase
     end
 
@@ -506,8 +534,8 @@ module video_scanout #(
             h_end_q          <= 1'b0;
             v_end_q          <= 1'b0;
             v_act_end_q      <= 1'b0;
-            rd_ptr_q         <= 11'd0;
-            rd_pair_gray_q   <= 10'd0;
+            rd_ptr_q         <= FIFO_ZERO_PTR;
+            rd_pair_gray_q   <= {PAIR_W{1'b0}};
             frame_sync_pix   <= 1'b1;
             in_vblank_pix    <= 1'b1;
             rd_en_s1         <= 1'b0;
@@ -549,6 +577,12 @@ module video_scanout #(
             blank_s1    <= 1'b0; test_pat_s1 <= 1'b0; fmt_s1 <= 1'b0;
             fmt8_s1     <= 1'b0; lane_s1 <= 2'b00; cur_hit_s1 <= 1'b0;
             h_cnt_s1    <= 12'd0; h_act_s1 <= 12'd640;
+
+            de_s1a      <= 1'b0; hsync_s1a <= 1'b0; vsync_s1a <= 1'b0;
+            blank_s1a   <= 1'b0; test_pat_s1a <= 1'b0; fmt_s1a <= 1'b0;
+            fmt8_s1a    <= 1'b0; lane_s1a <= 2'b00; cur_hit_s1a <= 1'b0;
+            cur_idx_s1a <= 8'd0; h_cnt_s1a <= 12'd0; h_act_s1a <= 12'd640;
+            fifo_rd_data_s1a <= 32'd0;
 
             de_s1b      <= 1'b0; hsync_s1b <= 1'b0; vsync_s1b <= 1'b0;
             cur_hit_s1b <= 1'b0; cur_idx_s1b <= 8'd0;
@@ -675,8 +709,8 @@ module video_scanout #(
             end
 
             if (v_sync_rst_s0b) begin
-                rd_ptr_q       <= 11'd0;
-                rd_pair_gray_q <= 10'd0;
+                rd_ptr_q       <= FIFO_ZERO_PTR;
+                rd_pair_gray_q <= {PAIR_W{1'b0}};
                 rd_en_s1       <= 1'b0;
                 fifo_empty_s1  <= 1'b0;
             end else begin
@@ -684,7 +718,7 @@ module video_scanout #(
                 fifo_empty_s1 <= (rd_ptr_q == wr_ptr_sync_q);
                 if (fifo_rd_en_s0b && (rd_ptr_q != wr_ptr_sync_q)) begin
                     rd_ptr_q       <= rd_ptr_next;
-                    rd_pair_gray_q <= rd_ptr_next[10:1] ^ {1'b0, rd_ptr_next[10:2]};
+                    rd_pair_gray_q <= rd_ptr_next[FIFO_ADDR_W:1] ^ {1'b0, rd_ptr_next[FIFO_ADDR_W:2]};
                 end
                 if (rd_en_s1 && fifo_empty_s1)
                     overrun_tog_pix <= ~overrun_tog_pix;
@@ -719,23 +753,38 @@ module video_scanout #(
             h_cnt_s1    <= h_cnt_s0b;
             h_act_s1    <= h_act_s0b;
 
-            // Stage 1 -> Stage 1b
-            de_s1b         <= de_s1;
-            hsync_s1b      <= hsync_s1;
-            vsync_s1b      <= vsync_s1;
-            cur_hit_s1b    <= cur_hit_s1;
-            cur_idx_s1b    <= cur_idx_s1;
-            fb_pal_idx_s1b <= p8_s1;
-            fb_use_pal_s1b <= de_s1 && !blank_s1 && !test_pat_s1 && fmt8_s1;
+            // Stage 1 -> Stage 1a
+            de_s1a           <= de_s1;
+            hsync_s1a        <= hsync_s1;
+            vsync_s1a        <= vsync_s1;
+            blank_s1a        <= blank_s1;
+            test_pat_s1a     <= test_pat_s1;
+            fmt_s1a          <= fmt_s1;
+            fmt8_s1a         <= fmt8_s1;
+            lane_s1a         <= lane_s1;
+            cur_hit_s1a      <= cur_hit_s1;
+            cur_idx_s1a      <= cur_idx_s1;
+            h_cnt_s1a        <= h_cnt_s1;
+            h_act_s1a        <= h_act_s1;
+            fifo_rd_data_s1a <= fifo_rd_data;
 
-            if (!de_s1 || blank_s1)
+            // Stage 1a -> Stage 1b
+            de_s1b         <= de_s1a;
+            hsync_s1b      <= hsync_s1a;
+            vsync_s1b      <= vsync_s1a;
+            cur_hit_s1b    <= cur_hit_s1a;
+            cur_idx_s1b    <= cur_idx_s1a;
+            fb_pal_idx_s1b <= p8_s1a;
+            fb_use_pal_s1b <= de_s1a && !blank_s1a && !test_pat_s1a && fmt8_s1a;
+
+            if (!de_s1a || blank_s1a)
                 fb_rgb_s1b <= 24'd0;
-            else if (test_pat_s1)
-                fb_rgb_s1b <= tp_rgb_s1;
-            else if (fmt_s1)
-                fb_rgb_s1b <= fifo_rd_data[23:0];
+            else if (test_pat_s1a)
+                fb_rgb_s1b <= tp_rgb_s1a;
+            else if (fmt_s1a)
+                fb_rgb_s1b <= fifo_rd_data_s1a[23:0];
             else
-                fb_rgb_s1b <= rgb565_unpacked_s1;
+                fb_rgb_s1b <= rgb565_unpacked_s1a;
 
             // Stage 1b -> Stage 2 (parallel with 1-cycle synchronous cursor & fb palette reads)
             de_s2         <= de_s1b;
@@ -867,10 +916,7 @@ module video_scanout #(
     wire [MEM_ADDR_W-1:0] ext_org_x_off  = {{(MEM_ADDR_W-14){1'b0}}, org_x_bytes_14};
     wire [MEM_ADDR_W-1:0] ext_sh_pitch   = {{(MEM_ADDR_W-16){1'b0}}, sh_pitch};
 
-    wire [10:0] wr_ptr_next_clk = wr_ptr_q + 11'd1;
-
-    assign dma_urgent = sh_en && !sh_test && !fsync_s1 &&
-                        (dma_state != DMA_FRAME_DONE) && (fifo_free_clk > 11'd512);
+    wire [FIFO_ADDR_W:0] wr_ptr_next_clk = wr_ptr_q + FIFO_ONE_PTR;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -879,16 +925,17 @@ module video_scanout #(
             ov_s0          <= 1'b0; ov_s1    <= 1'b0; ov_prev  <= 1'b0;
             vblank_pulse   <= 1'b0;
             overrun_pulse  <= 1'b0;
+            dma_urgent     <= 1'b0;
             frame_cnt      <= 8'd0;
 
             dma_state       <= DMA_RST;
             fifo_wr_en      <= 1'b0;
             fifo_wr_wide    <= 1'b0;
-            fifo_wr_addr    <= 10'd0;
+            fifo_wr_addr    <= {FIFO_ADDR_W{1'b0}};
             fifo_wr_data    <= 32'd0;
             fifo_wr_data_hi <= 32'd0;
-            wr_ptr_q        <= 11'd0;
-            wr_pair_gray_q  <= 10'd0;
+            wr_ptr_q        <= FIFO_ZERO_PTR;
+            wr_pair_gray_q  <= {PAIR_W{1'b0}};
 
             vid_mem_req    <= 1'b0;
             vid_mem_burst  <= 1'b0;
@@ -919,12 +966,14 @@ module video_scanout #(
 
             vblank_pulse  <= !vbl_prev && vbl_s1;
             overrun_pulse <= (ov_s1 != ov_prev);
+            dma_urgent    <= sh_en && !sh_test && !fsync_s1 &&
+                             (dma_state != DMA_FRAME_DONE) && (fifo_free_clk > (FIFO_DEPTH >> 1));
             if (!vbl_prev && vbl_s1)
                 frame_cnt <= frame_cnt + 8'd1;
 
             fifo_wr_en     <= 1'b0;
             fifo_wr_wide   <= 1'b0;
-            wr_pair_gray_q <= wr_ptr_q[10:1] ^ {1'b0, wr_ptr_q[10:2]};
+            wr_pair_gray_q <= wr_ptr_q[FIFO_ADDR_W:1] ^ {1'b0, wr_ptr_q[FIFO_ADDR_W:2]};
 
             // Drain any in-flight request/beats gracefully when req was sent
             if (vid_mem_req && vid_mem_ready) begin
@@ -942,8 +991,8 @@ module video_scanout #(
 
                 if (!vid_mem_req && beats_rem == 7'd0) begin
                     dma_state      <= DMA_RST;
-                    wr_ptr_q       <= 11'd0;
-                    wr_pair_gray_q <= 10'd0;
+                    wr_ptr_q       <= FIFO_ZERO_PTR;
+                    wr_pair_gray_q <= {PAIR_W{1'b0}};
                     vid_mem_stream <= 2'd0;
                     sh_fmt         <= cfg_fmt_rgb888;
                     sh_fmt8        <= cfg_fmt_pal8;
@@ -990,7 +1039,7 @@ module video_scanout #(
                             dma_state <= DMA_LINE_NEXT;
                         end else if ((WIDE_DMA != 0) && (wr_ptr_q[0] == 1'b0) &&
                                      (cur_word_addr[8:2] == 7'd0) && (line_words_rem >= 12'd128)) begin
-                            if (fifo_free_clk >= 11'd136) begin
+                            if (fifo_free_clk >= 136) begin
                                 vid_mem_req    <= 1'b1;
                                 vid_mem_burst  <= 1'b1;
                                 vid_mem_stream <= 2'd2;
@@ -1001,7 +1050,7 @@ module video_scanout #(
                             end
                         end else if ((WIDE_DMA != 0) && (wr_ptr_q[0] == 1'b0) &&
                                      (cur_word_addr[7:2] == 6'd0) && (line_words_rem >= 12'd64)) begin
-                            if (fifo_free_clk >= 11'd72) begin
+                            if (fifo_free_clk >= 72) begin
                                 vid_mem_req    <= 1'b1;
                                 vid_mem_burst  <= 1'b1;
                                 vid_mem_stream <= 2'd1;
@@ -1011,7 +1060,7 @@ module video_scanout #(
                                 dma_state      <= DMA_WAIT_DATA;
                             end
                         end else if ((cur_word_addr[3:2] == 2'b00) && (line_words_rem >= 12'd4)) begin
-                            if (fifo_free_clk >= 11'd8) begin
+                            if (fifo_free_clk >= 8) begin
                                 vid_mem_req    <= 1'b1;
                                 vid_mem_burst  <= 1'b1;
                                 vid_mem_stream <= 2'd0;
@@ -1021,7 +1070,7 @@ module video_scanout #(
                                 dma_state      <= DMA_WAIT_DATA;
                             end
                         end else begin
-                            if (fifo_free_clk >= 11'd4) begin
+                            if (fifo_free_clk >= 4) begin
                                 vid_mem_req    <= 1'b1;
                                 vid_mem_burst  <= 1'b0;
                                 vid_mem_stream <= 2'd0;
@@ -1036,12 +1085,12 @@ module video_scanout #(
                     DMA_WAIT_DATA: begin
                         if (vid_mem_rvalid && beats_rem != 7'd0) begin
                             fifo_wr_en   <= 1'b1;
-                            fifo_wr_addr <= wr_ptr_q[9:0];
+                            fifo_wr_addr <= wr_ptr_q[FIFO_ADDR_W-1:0];
                             fifo_wr_data <= vid_mem_rdata;
                             if (vid_mem_rvalid_wide) begin
                                 fifo_wr_wide    <= 1'b1;
                                 fifo_wr_data_hi <= vid_mem_rdata_hi;
-                                wr_ptr_q        <= wr_ptr_q + 11'd2;
+                                wr_ptr_q        <= wr_ptr_q + FIFO_TWO_PTR;
                                 cur_word_addr   <= cur_word_addr + {{(MEM_ADDR_W-4){1'b0}}, 2'd2};
                                 line_words_rem  <= line_words_rem - 12'd2;
                             end else begin
@@ -1071,7 +1120,7 @@ module video_scanout #(
 
                     DMA_FRAME_DONE: begin
                         if (wr_ptr_q[0])
-                            wr_ptr_q <= wr_ptr_q + 11'd1;
+                            wr_ptr_q <= wr_ptr_q + FIFO_ONE_PTR;
                     end
 
                     default: dma_state <= DMA_RST;

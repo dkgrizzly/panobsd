@@ -4,7 +4,8 @@
 `timescale 1ns / 1ps
 
 module audio_i2s_dma #(
-    parameter integer MEM_ADDR_W = 25
+    parameter integer MEM_ADDR_W  = 25,
+    parameter integer FIFO_ADDR_W = 10
 ) (
     input  wire        clk,             // SoC bus clock (25 MHz G1 / 50 MHz G2)
     input  wire        rst_n,
@@ -91,30 +92,36 @@ module audio_i2s_dma #(
     reg [15:0] slip_dup_cnt      = 16'd0;
 
     // -------------------------------------------------------------------------
-    // Async 1024 x 32-bit (4 KB, 2 x RAMB16_S18_S18) CDC BRAM FIFO + Pointer Sync
+    // Async (1 << FIFO_ADDR_W) x 32-bit CDC BRAM FIFO + Pointer Sync
     // -------------------------------------------------------------------------
-    reg  [10:0] wr_ptr     = 11'd0;
-    reg  [10:0] wr_gray_q  = 11'd0;
-    reg  [10:0] rd_ptr     = 11'd0;
-    reg  [10:0] rd_gray_q  = 11'd0;
+    localparam integer FIFO_DEPTH = (1 << FIFO_ADDR_W);
+    localparam [FIFO_ADDR_W:0] FIFO_ZERO_PTR = {(FIFO_ADDR_W+1){1'b0}};
+    localparam [FIFO_ADDR_W:0] FIFO_ONE_PTR  = {{FIFO_ADDR_W{1'b0}}, 1'b1};
+    localparam [FIFO_ADDR_W:0] FIFO_FULL_CNT = FIFO_DEPTH[FIFO_ADDR_W:0];
+    localparam [FIFO_ADDR_W:0] FIFO_ROOM8    = (FIFO_DEPTH - 8);
 
-    (* ASYNC_REG = "TRUE" *) reg [10:0] rd_gray_s0 = 11'd0;
-    (* ASYNC_REG = "TRUE" *) reg [10:0] rd_gray_s1 = 11'd0;
-    (* ASYNC_REG = "TRUE" *) reg [10:0] wr_gray_s0 = 11'd0;
-    (* ASYNC_REG = "TRUE" *) reg [10:0] wr_gray_s1 = 11'd0;
+    reg  [FIFO_ADDR_W:0] wr_ptr     = FIFO_ZERO_PTR;
+    reg  [FIFO_ADDR_W:0] wr_gray_q  = FIFO_ZERO_PTR;
+    reg  [FIFO_ADDR_W:0] rd_ptr     = FIFO_ZERO_PTR;
+    reg  [FIFO_ADDR_W:0] rd_gray_q  = FIFO_ZERO_PTR;
 
-    function [10:0] gray2bin11;
-        input [10:0] g;
+    (* ASYNC_REG = "TRUE" *) reg [FIFO_ADDR_W:0] rd_gray_s0 = FIFO_ZERO_PTR;
+    (* ASYNC_REG = "TRUE" *) reg [FIFO_ADDR_W:0] rd_gray_s1 = FIFO_ZERO_PTR;
+    (* ASYNC_REG = "TRUE" *) reg [FIFO_ADDR_W:0] wr_gray_s0 = FIFO_ZERO_PTR;
+    (* ASYNC_REG = "TRUE" *) reg [FIFO_ADDR_W:0] wr_gray_s1 = FIFO_ZERO_PTR;
+
+    function [FIFO_ADDR_W:0] gray2bin_fifo;
+        input [FIFO_ADDR_W:0] g;
         integer idx;
         begin
-            gray2bin11[10] = g[10];
-            for (idx = 9; idx >= 0; idx = idx - 1)
-                gray2bin11[idx] = gray2bin11[idx + 1] ^ g[idx];
+            gray2bin_fifo[FIFO_ADDR_W] = g[FIFO_ADDR_W];
+            for (idx = FIFO_ADDR_W - 1; idx >= 0; idx = idx - 1)
+                gray2bin_fifo[idx] = gray2bin_fifo[idx + 1] ^ g[idx];
         end
     endfunction
 
-    wire [10:0] rd_ptr_sync = gray2bin11(rd_gray_s1);
-    wire [10:0] wr_ptr_sync = gray2bin11(wr_gray_s1);
+    wire [FIFO_ADDR_W:0] rd_ptr_sync = gray2bin_fifo(rd_gray_s1);
+    wire [FIFO_ADDR_W:0] wr_ptr_sync = gray2bin_fifo(wr_gray_s1);
 
     reg         clr_tgl     = 1'b0;
     reg         clr_pending = 1'b0;
@@ -123,11 +130,12 @@ module audio_i2s_dma #(
     (* ASYNC_REG = "TRUE" *) reg [1:0] clr_tgl_sync = 2'b00;
     (* ASYNC_REG = "TRUE" *) reg [1:0] clr_ack_sync = 2'b00;
 
-    wire [10:0] fifo_level_raw = wr_ptr - rd_ptr_sync;
-    wire [10:0] fifo_level     = clr_pending ? 11'd0 : fifo_level_raw;
-    wire        fifo_empty     = clr_pending || (fifo_level_raw == 11'd0);
-    wire        fifo_full      = !clr_pending && (fifo_level_raw >= 11'd1024);
-    wire        fifo_has_room8 = !clr_pending && (fifo_level_raw <= 11'd1016);
+    wire [FIFO_ADDR_W:0] fifo_level_raw = wr_ptr - rd_ptr_sync;
+    wire [FIFO_ADDR_W:0] fifo_level     = clr_pending ? FIFO_ZERO_PTR : fifo_level_raw;
+    wire [10:0]          fifo_level_stat = (fifo_level > 2047) ? 11'd2047 : fifo_level[10:0];
+    wire                 fifo_empty     = clr_pending || (fifo_level_raw == FIFO_ZERO_PTR);
+    wire                 fifo_full      = !clr_pending && (fifo_level_raw >= FIFO_FULL_CNT);
+    wire                 fifo_has_room8 = !clr_pending && (fifo_level_raw <= FIFO_ROOM8);
 
     // -------------------------------------------------------------------------
     // DMA Burst Engine (clk domain: 4-word aligned burst reads from DRAM)
@@ -156,17 +164,19 @@ module audio_i2s_dma #(
     reg         fifo_rd_en_m = 1'b0;
     wire [31:0] fifo_rd_data_m;
 
-    dp_bram_1024x32_cdc u_fifo_bram (
+    dp_bram_1024x32_cdc #(
+        .ADDR_W (FIFO_ADDR_W)
+    ) u_fifo_bram (
         .wr_clk     (clk),
         .wr_en      (fifo_wr_en),
         .wr_wide    (1'b0),
-        .wr_addr    (wr_ptr[9:0]),
+        .wr_addr    (wr_ptr[FIFO_ADDR_W-1:0]),
         .wr_data    (fifo_wr_data),
         .wr_data_hi (32'd0),
 
         .rd_clk     (audio_mclk),
         .rd_en      (fifo_rd_en_m),
-        .rd_addr    (rd_ptr[9:0]),
+        .rd_addr    (rd_ptr[FIFO_ADDR_W-1:0]),
         .rd_data    (fifo_rd_data_m)
     );
 
@@ -292,7 +302,7 @@ module audio_i2s_dma #(
         case (dph_addr)
             4'h0: hrdata = {21'd0, cfg_adc_en, cfg_mono_en, cfg_irq_und_en, cfg_irq_wrap_en, cfg_irq_half_en,
                             1'b0, cfg_mute, cfg_rate_2x, cfg_fmt_24b, cfg_dma_en, cfg_tx_en};
-            4'h1: hrdata = {17'd0, irq_underrun, dma_busy, fifo_full, fifo_empty, fifo_level};
+            4'h1: hrdata = {17'd0, irq_underrun, dma_busy, fifo_full, fifo_empty, fifo_level_stat};
             4'h2: hrdata = dma_base_ext;
             4'h3: hrdata = dma_len_ext;
             4'h4: hrdata = dma_rd_off_ext;
@@ -366,10 +376,10 @@ module audio_i2s_dma #(
             mul_b_r          <= 18'sd0;
             mul_p_r          <= 36'sd0;
 
-            wr_ptr           <= 11'd0;
-            wr_gray_q        <= 11'd0;
-            rd_gray_s0       <= 11'd0;
-            rd_gray_s1       <= 11'd0;
+            wr_ptr           <= FIFO_ZERO_PTR;
+            wr_gray_q        <= FIFO_ZERO_PTR;
+            rd_gray_s0       <= FIFO_ZERO_PTR;
+            rd_gray_s1       <= FIFO_ZERO_PTR;
             clr_tgl          <= 1'b0;
             clr_pending      <= 1'b0;
             clr_tmo          <= 6'd0;
@@ -535,8 +545,8 @@ module audio_i2s_dma #(
                         cfg_mono_en     <= hwdata[9];
                         cfg_adc_en      <= hwdata[10];
                         if (hwdata[5]) begin // fifo_clr W1P
-                            wr_ptr       <= 11'd0;
-                            wr_gray_q    <= 11'd0;
+                            wr_ptr       <= FIFO_ZERO_PTR;
+                            wr_gray_q    <= FIFO_ZERO_PTR;
                             dma_rd_off   <= DMA_ZERO_BLK;
                             clr_tgl      <= ~clr_tgl;
                             clr_pending  <= 1'b1;
@@ -588,7 +598,7 @@ module audio_i2s_dma #(
                     end
                     4'hD: begin                               // 0x34 AUD_FIFO_PUSH
                         if (!cfg_dma_en && !clr_pending && !fifo_full)
-                            wr_ptr <= wr_ptr + 11'd1;
+                            wr_ptr <= wr_ptr + FIFO_ONE_PTR;
                     end
                     default: begin end
                 endcase
@@ -611,7 +621,7 @@ module audio_i2s_dma #(
                     if (aud_mem_rvalid) begin
                         aud_mem_req <= 1'b0;
                         if (!clr_pending)
-                            wr_ptr <= wr_ptr + 11'd1;
+                            wr_ptr <= wr_ptr + FIFO_ONE_PTR;
                         dma_beat_cnt <= 2'd1;
                         dma_st       <= DMA_BEATS;
                     end else if (aud_mem_ready) begin
@@ -623,7 +633,7 @@ module audio_i2s_dma #(
                 DMA_BEATS: begin
                     if (aud_mem_rvalid) begin
                         if (!clr_pending)
-                            wr_ptr <= wr_ptr + 11'd1;
+                            wr_ptr <= wr_ptr + FIFO_ONE_PTR;
                         if (dma_beat_cnt == 2'd3) begin
                             if (!clr_pending) begin
                                 if ((dma_rd_off + DMA_ONE_BLK) >= dma_len) begin
@@ -685,8 +695,8 @@ module audio_i2s_dma #(
     reg [23:0] cur_r_sh     = 24'd0;
     reg        tx_running   = 1'b0;
 
-    wire [10:0] fifo_avail_m = wr_ptr_sync - rd_ptr;
-    wire [10:0] need_words_m = fmt_24b_sync[1] ? 11'd2 : 11'd1;
+    wire [FIFO_ADDR_W:0] fifo_avail_m = wr_ptr_sync - rd_ptr;
+    wire [FIFO_ADDR_W:0] need_words_m = fmt_24b_sync[1] ? {{(FIFO_ADDR_W-1){1'b0}}, 2'd2} : FIFO_ONE_PTR;
     wire        slip_pend_m  = (slip_req_sync[1] != slip_ack_q);
 
     always @(posedge audio_mclk or negedge rst_n) begin
@@ -698,15 +708,15 @@ module audio_i2s_dma #(
             mute_sync     <= 2'b00;
             mono_en_sync  <= 2'b00;
             adc_en_sync   <= 2'b00;
-            wr_gray_s0    <= 11'd0;
-            wr_gray_s1    <= 11'd0;
+            wr_gray_s0    <= FIFO_ZERO_PTR;
+            wr_gray_s1    <= FIFO_ZERO_PTR;
             clr_tgl_sync  <= 2'b00;
             clr_ack_q     <= 1'b0;
             slip_req_sync <= 2'b00;
             slip_ack_q    <= 1'b0;
 
-            rd_ptr        <= 11'd0;
-            rd_gray_q     <= 11'd0;
+            rd_ptr        <= FIFO_ZERO_PTR;
+            rd_gray_q     <= FIFO_ZERO_PTR;
             fifo_rd_en_m  <= 1'b0;
 
             f_st          <= F_IDLE;
@@ -761,8 +771,8 @@ module audio_i2s_dma #(
 
             if (clr_tgl_sync[1] != clr_ack_q) begin
                 clr_ack_q    <= clr_tgl_sync[1];
-                rd_ptr       <= 11'd0;
-                rd_gray_q    <= 11'd0;
+                rd_ptr       <= FIFO_ZERO_PTR;
+                rd_gray_q    <= FIFO_ZERO_PTR;
                 f_st         <= F_IDLE;
                 frame_ready  <= 1'b0;
                 last_l_m     <= 24'd0;
@@ -813,7 +823,7 @@ module audio_i2s_dma #(
                 // Frame Prefetch FSM
                 case (f_st)
                     F_IDLE: begin
-                        if ((!tx_running && (!dma_en_sync[1] || fifo_avail_m >= 11'd4)) ||
+                        if ((!tx_running && (!dma_en_sync[1] || fifo_avail_m >= {{(FIFO_ADDR_W-2){1'b0}}, 3'd4})) ||
                             (tx_running && bit_cnt == 6'd52 && !frame_ready))
                             f_st <= F_START;
                     end
@@ -866,7 +876,7 @@ module audio_i2s_dma #(
                     end
 
                     F_RD0: begin
-                        rd_ptr <= rd_ptr + 11'd1;
+                        rd_ptr <= rd_ptr + FIFO_ONE_PTR;
                         f_st   <= F_CAP0;
                     end
 
@@ -884,7 +894,7 @@ module audio_i2s_dma #(
                     end
 
                     F_RD1: begin
-                        rd_ptr <= rd_ptr + 11'd1;
+                        rd_ptr <= rd_ptr + FIFO_ONE_PTR;
                         f_st   <= F_CAP1;
                     end
 

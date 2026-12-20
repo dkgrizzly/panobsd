@@ -319,6 +319,10 @@ cluster_rbuild(vp, filesize, bp, lbn, blkno, size, run, flags)
         if (incore(vp, lbn + i))
             break;
         tbp = getblk(vp, lbn + i, 0, 0, 0);
+        if (tbp->b_flags & (B_DONE | B_DELWRI)) {
+            brelse(tbp);
+            break;
+        }
         /*
          * getblk may return some memory in the buffer if there were
          * no empty buffers to shed it to.  If there is currently
@@ -339,6 +343,7 @@ cluster_rbuild(vp, filesize, bp, lbn, blkno, size, run, flags)
                 if (tbp->b_bufsize != MAXBSIZE)
                     panic("cluster_rbuild: too much memory");
 #endif
+                tbp->b_flags |= B_INVAL;
                 brelse(tbp);
                 break;
             }
@@ -683,6 +688,7 @@ redo:
         if (last_bp == NULL || start_lbn != lbn) {
             tbp = getblk(vp, start_lbn, size, 0, 0);
             if (!(tbp->b_flags & B_DELWRI)) {
+                tbp->b_flags |= B_INVAL;
                 brelse(tbp);
                 break;
             }

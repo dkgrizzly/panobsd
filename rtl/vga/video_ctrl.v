@@ -6,9 +6,10 @@
 `timescale 1ns / 1ps
 
 module video_ctrl #(
-    parameter integer MEM_ADDR_W = 25,
-    parameter integer DUAL_HEAD  = 0,
-    parameter integer WIDE_DMA   = 0
+    parameter integer MEM_ADDR_W      = 25,
+    parameter integer DUAL_HEAD       = 0,
+    parameter integer WIDE_DMA        = 0,
+    parameter integer VID_FIFO_ADDR_W = 10
 ) (
     input  wire                  clk,
     input  wire                  rst_n,
@@ -337,8 +338,9 @@ module video_ctrl #(
     reg  [31:0] cur_wr_data_q = 32'd0;
 
     video_scanout #(
-        .MEM_ADDR_W (MEM_ADDR_W),
-        .WIDE_DMA   (WIDE_DMA)
+        .MEM_ADDR_W  (MEM_ADDR_W),
+        .WIDE_DMA    (WIDE_DMA),
+        .FIFO_ADDR_W (VID_FIFO_ADDR_W)
     ) u_scanout0 (
         .clk              (clk),
         .rst_n            (rst_n),
@@ -440,8 +442,9 @@ module video_ctrl #(
             assign h1_fb_pal_data_pix = h1_fb_pal_data_q;
 
             video_scanout #(
-                .MEM_ADDR_W (MEM_ADDR_W),
-                .WIDE_DMA   (WIDE_DMA)
+                .MEM_ADDR_W  (MEM_ADDR_W),
+                .WIDE_DMA    (WIDE_DMA),
+                .FIFO_ADDR_W (VID_FIFO_ADDR_W)
             ) u_scanout1 (
                 .clk              (clk),
                 .rst_n            (rst_n),

@@ -382,7 +382,7 @@
 #define MTLB_REASON_SEG         5
 
 #define MTLB_WIRED_COUNT        2
-#define MTLB_ENTRIES            32
+#define MTLB_ENTRIES            64
 
 /*
  * Standard RISC-V M-mode CSR bits

@@ -5,7 +5,7 @@ ENTRY(_start)
 
 MEMORY
 {
-    BOOT_RAM (rwx) : ORIGIN = 0x00000000, LENGTH = 8K
+    BOOT_RAM (rwx) : ORIGIN = 0x00000000, LENGTH = 4K
 }
 
 SECTIONS

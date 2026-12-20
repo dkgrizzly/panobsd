@@ -51,13 +51,17 @@ module dvi_ch7301_tx #(
     assign dvi_clk_n = HAS_CLK_N ? ~pix_clk_90 : 1'b0;
     assign dvi_data  = pix_clk ? d0_q : d1_q;
 `else
+    wire        hs_p0, vs_p0, de_p0;
     wire        hs_p, vs_p, de_p;
     wire        hs_p2, vs_p2, de_p2;
-    wire [11:0] d0_p, d1_p, d0_q, d1_q;
+    wire [11:0] d0_p0, d1_p0, d0_p, d1_p, d0_q, d1_q;
 
-    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_hs_p  (.C(pix_clk), .CE(1'b1), .D(hsync_in), .Q(hs_p),  .R(1'b0));
-    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_vs_p  (.C(pix_clk), .CE(1'b1), .D(vsync_in), .Q(vs_p),  .R(1'b0));
-    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_de_p  (.C(pix_clk), .CE(1'b1), .D(de_in),    .Q(de_p),  .R(1'b0));
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_hs_p0 (.C(pix_clk), .CE(1'b1), .D(hsync_in), .Q(hs_p0), .R(1'b0));
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_vs_p0 (.C(pix_clk), .CE(1'b1), .D(vsync_in), .Q(vs_p0), .R(1'b0));
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_de_p0 (.C(pix_clk), .CE(1'b1), .D(de_in),    .Q(de_p0), .R(1'b0));
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_hs_p  (.C(pix_clk), .CE(1'b1), .D(hs_p0),    .Q(hs_p),  .R(1'b0));
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_vs_p  (.C(pix_clk), .CE(1'b1), .D(vs_p0),    .Q(vs_p),  .R(1'b0));
+    (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_de_p  (.C(pix_clk), .CE(1'b1), .D(de_p0),    .Q(de_p),  .R(1'b0));
     (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_hs_p2 (.C(pix_clk), .CE(1'b1), .D(hs_p),     .Q(hs_p2), .R(1'b0));
     (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_vs_p2 (.C(pix_clk), .CE(1'b1), .D(vs_p),     .Q(vs_p2), .R(1'b0));
     (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_de_p2 (.C(pix_clk), .CE(1'b1), .D(de_p),     .Q(de_p2), .R(1'b0));
@@ -89,11 +93,17 @@ module dvi_ch7301_tx #(
     genvar i;
     generate
         for (i = 0; i < 12; i = i + 1) begin : gen_dvi_ddr
+            (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_d0_p0 (
+                .C(pix_clk), .CE(1'b1), .D(ddr_d0[i]), .Q(d0_p0[i]), .R(1'b0)
+            );
+            (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_d1_p0 (
+                .C(pix_clk), .CE(1'b1), .D(ddr_d1[i]), .Q(d1_p0[i]), .R(1'b0)
+            );
             (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_d0_p (
-                .C(pix_clk), .CE(1'b1), .D(ddr_d0[i]), .Q(d0_p[i]), .R(1'b0)
+                .C(pix_clk), .CE(1'b1), .D(d0_p0[i]), .Q(d0_p[i]), .R(1'b0)
             );
             (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_d1_p (
-                .C(pix_clk), .CE(1'b1), .D(ddr_d1[i]), .Q(d1_p[i]), .R(1'b0)
+                .C(pix_clk), .CE(1'b1), .D(d1_p0[i]), .Q(d1_p[i]), .R(1'b0)
             );
             (* keep = "true", S = "TRUE" *) FDRE #(.INIT(1'b0)) u_d0_fd (
                 .C(pix_clk), .CE(1'b1), .D(d0_p[i]), .Q(d0_q[i]), .R(1'b0)

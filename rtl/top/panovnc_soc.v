@@ -18,7 +18,17 @@ module panovnc_soc #(
     parameter integer ETH_SUPPORT_GMII  = 0,
     parameter integer CRYPTO_ENABLE_AES_DEC = 0,
     parameter integer CRYPTO_ENABLE_CHACHA  = 0,
-    parameter integer WIDE_DMA              = 0
+    parameter integer WIDE_DMA              = 0,
+    parameter integer BOOT_ADDR_BITS        = 10,
+    parameter integer DCACHE_INDEX_BITS     = 9,
+    parameter integer ENABLE_L2             = 0,
+    parameter integer L2_INDEX_BITS         = 13,
+    parameter integer TLB_ENTRIES           = 32,
+    parameter integer TLB_IDX_W             = 5,
+    parameter integer AUD_FIFO_ADDR_W       = 10,
+    parameter integer VID_FIFO_ADDR_W       = 10,
+    parameter integer ETH_RX_RING_BITS      = 2,
+    parameter integer ETH_TX_RING_BITS      = 0
 ) (
     input  wire                  clk,
     input  wire                  rst_n,
@@ -204,8 +214,6 @@ module panovnc_soc #(
     wire [31:0] gpio_hrdata;
     wire        spi_hsel, spi_hreadyout, spi_hresp;
     wire [31:0] spi_hrdata;
-    wire        scratch_hsel, scratch_hreadyout, scratch_hresp;
-    wire [31:0] scratch_hrdata;
 
     wire        aud_ctrl_hsel, aud_i2s_hsel, eth_hsel, usb_hsel, vga_hsel, crypto_hsel;
     wire [31:0] aud_ctrl_hrdata, aud_i2s_hrdata, eth_hrdata, usb_hrdata, vga_hrdata, crypto_hrdata;
@@ -244,10 +252,20 @@ module panovnc_soc #(
     wire [31:0]           ic_mem_wdata, ic_mem_rdata;
     wire [3:0]            ic_mem_wstrb;
 
-    wire                  dc_mem_req, dc_mem_we, dc_mem_burst, dc_mem_rvalid, dc_mem_ready;
+    wire                  dc_mem_req, dc_mem_we, dc_mem_burst, dc_mem_uncached, dc_mem_rvalid, dc_mem_ready;
     wire [MEM_ADDR_W-1:2] dc_mem_addr;
     wire [31:0]           dc_mem_wdata, dc_mem_rdata;
     wire [3:0]            dc_mem_wstrb;
+
+    wire                  ahb_ic_mem_req, ahb_ic_mem_we, ahb_ic_mem_burst, ahb_ic_mem_rvalid, ahb_ic_mem_ready;
+    wire [MEM_ADDR_W-1:2] ahb_ic_mem_addr;
+    wire [31:0]           ahb_ic_mem_wdata, ahb_ic_mem_rdata;
+    wire [3:0]            ahb_ic_mem_wstrb;
+
+    wire                  ahb_dc_mem_req, ahb_dc_mem_we, ahb_dc_mem_burst, ahb_dc_mem_rvalid, ahb_dc_mem_ready;
+    wire [MEM_ADDR_W-1:2] ahb_dc_mem_addr;
+    wire [31:0]           ahb_dc_mem_wdata, ahb_dc_mem_rdata;
+    wire [3:0]            ahb_dc_mem_wstrb;
 
     wire        flush_i_reg, flush_d_reg;
     wire        gpio_btn_irq, aud_irq, uart_rx_irq, vga_irq, usb_irq_out;
@@ -278,6 +296,8 @@ module panovnc_soc #(
         .EXTENSION_ZIFENCEI(1),
         .U_MODE            (1),
         .MMU_TLB           (1),
+        .TLB_ENTRIES       (TLB_ENTRIES),
+        .TLB_IDX_W         (TLB_IDX_W),
         .CSR_M_MANDATORY   (1),
         .CSR_M_TRAP        (1),
         .CSR_COUNTER       (1),
@@ -285,7 +305,7 @@ module panovnc_soc #(
         .NUM_IRQS          (16),
         .REDUCED_BYPASS    (0),
         .MUL_FAST          (1),
-        .MUL_FASTER        (1),
+        .MUL_FASTER        (0),
         .MULH_FAST         (1),
         .FAST_BRANCHCMP    (1),
         .BRANCH_PREDICTOR  (1),
@@ -357,7 +377,8 @@ module panovnc_soc #(
     );
 
     ahb_interconnect #(
-        .MEM_ADDR_W (MEM_ADDR_W)
+        .MEM_ADDR_W     (MEM_ADDR_W),
+        .BOOT_ADDR_BITS (BOOT_ADDR_BITS)
     ) u_ahb (
         .clk               (clk),
         .rst_n             (rst_n),
@@ -418,10 +439,6 @@ module panovnc_soc #(
         .usb_hrdata        (usb_hrdata),
         .usb_hreadyout     (usb_hreadyout),
         .usb_hresp         (usb_hresp),
-        .scratch_hsel      (scratch_hsel),
-        .scratch_hrdata    (scratch_hrdata),
-        .scratch_hreadyout (scratch_hreadyout),
-        .scratch_hresp     (scratch_hresp),
         .vga_hsel          (vga_hsel),
         .vga_hrdata        (vga_hrdata),
         .vga_hreadyout     (vga_hreadyout),
@@ -473,24 +490,24 @@ module panovnc_soc #(
         .aud_mem_rdata     (aud_mem_rdata),
         .aud_mem_rvalid    (aud_mem_rvalid),
         .aud_mem_ready     (aud_mem_ready),
-        .ic_mem_req        (ic_mem_req),
-        .ic_mem_we         (ic_mem_we),
-        .ic_mem_burst      (ic_mem_burst),
-        .ic_mem_addr       (ic_mem_addr),
-        .ic_mem_wdata      (ic_mem_wdata),
-        .ic_mem_wstrb      (ic_mem_wstrb),
-        .ic_mem_rdata      (ic_mem_rdata),
-        .ic_mem_rvalid     (ic_mem_rvalid),
-        .ic_mem_ready      (ic_mem_ready),
-        .dc_mem_req        (dc_mem_req),
-        .dc_mem_we         (dc_mem_we),
-        .dc_mem_burst      (dc_mem_burst),
-        .dc_mem_addr       (dc_mem_addr),
-        .dc_mem_wdata      (dc_mem_wdata),
-        .dc_mem_wstrb      (dc_mem_wstrb),
-        .dc_mem_rdata      (dc_mem_rdata),
-        .dc_mem_rvalid     (dc_mem_rvalid),
-        .dc_mem_ready      (dc_mem_ready),
+        .ic_mem_req        (ahb_ic_mem_req),
+        .ic_mem_we         (ahb_ic_mem_we),
+        .ic_mem_burst      (ahb_ic_mem_burst),
+        .ic_mem_addr       (ahb_ic_mem_addr),
+        .ic_mem_wdata      (ahb_ic_mem_wdata),
+        .ic_mem_wstrb      (ahb_ic_mem_wstrb),
+        .ic_mem_rdata      (ahb_ic_mem_rdata),
+        .ic_mem_rvalid     (ahb_ic_mem_rvalid),
+        .ic_mem_ready      (ahb_ic_mem_ready),
+        .dc_mem_req        (ahb_dc_mem_req),
+        .dc_mem_we         (ahb_dc_mem_we),
+        .dc_mem_burst      (ahb_dc_mem_burst),
+        .dc_mem_addr       (ahb_dc_mem_addr),
+        .dc_mem_wdata      (ahb_dc_mem_wdata),
+        .dc_mem_wstrb      (ahb_dc_mem_wstrb),
+        .dc_mem_rdata      (ahb_dc_mem_rdata),
+        .dc_mem_rvalid     (ahb_dc_mem_rvalid),
+        .dc_mem_ready      (ahb_dc_mem_ready),
         .mem_req           (mem_req),
         .mem_we            (mem_we),
         .mem_burst         (mem_burst),
@@ -507,6 +524,7 @@ module panovnc_soc #(
 
     boot_sram #(
         .INIT_HEX        (BOOT_INIT_HEX),
+        .ADDR_BITS       (BOOT_ADDR_BITS),
         .PORTB_SHARED_RW (1)
     ) u_boot_sram (
         .clk          (clk),
@@ -528,32 +546,6 @@ module panovnc_soc #(
         .db_hrdata    (db_boot_hrdata),
         .db_hreadyout (db_boot_hreadyout),
         .db_hresp     (db_boot_hresp)
-    );
-
-    boot_sram #(
-        .INIT_HEX        (""),
-        .ADDR_BITS       (12),
-        .PORTB_SHARED_RW (0)
-    ) u_scratch_sram (
-        .clk          (clk),
-        .rst_n        (rst_n),
-        .ia_hsel      (1'b0),
-        .ia_htrans    (2'b00),
-        .ia_haddr     (32'd0),
-        .ia_hready_in (1'b1),
-        .ia_hrdata    (),
-        .ia_hreadyout (),
-        .ia_hresp     (),
-        .db_hsel      (scratch_hsel),
-        .db_htrans    (d_htrans),
-        .db_hwrite    (d_hwrite),
-        .db_hsize     (d_hsize),
-        .db_haddr     (d_haddr),
-        .db_hwdata    (d_hwdata),
-        .db_hready_in (d_hready),
-        .db_hrdata    (scratch_hrdata),
-        .db_hreadyout (scratch_hreadyout),
-        .db_hresp     (scratch_hresp)
     );
 
     icache #(
@@ -581,31 +573,97 @@ module panovnc_soc #(
     );
 
     dcache #(
-        .MEM_ADDR_W (MEM_ADDR_W)
+        .MEM_ADDR_W (MEM_ADDR_W),
+        .INDEX_BITS (DCACHE_INDEX_BITS)
     ) u_dcache (
-        .clk        (clk),
-        .rst_n      (rst_n),
-        .hsel       (dc_hsel),
-        .htrans     (d_htrans),
-        .hwrite     (d_hwrite),
-        .hsize      (d_hsize),
-        .haddr      (d_haddr),
-        .hwdata     (d_hwdata),
-        .hready_in  (d_hready),
-        .hrdata     (dc_hrdata),
-        .hreadyout  (dc_hreadyout),
-        .hresp      (dc_hresp),
-        .flush      (flush_d_reg || fence_d_q),
-        .mem_req    (dc_mem_req),
-        .mem_we     (dc_mem_we),
-        .mem_burst  (dc_mem_burst),
-        .mem_addr   (dc_mem_addr),
-        .mem_wdata  (dc_mem_wdata),
-        .mem_wstrb  (dc_mem_wstrb),
-        .mem_rdata  (dc_mem_rdata),
-        .mem_rvalid (dc_mem_rvalid),
-        .mem_ready  (dc_mem_ready)
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .hsel         (dc_hsel),
+        .htrans       (d_htrans),
+        .hwrite       (d_hwrite),
+        .hsize        (d_hsize),
+        .haddr        (d_haddr),
+        .hwdata       (d_hwdata),
+        .hready_in    (d_hready),
+        .hrdata       (dc_hrdata),
+        .hreadyout    (dc_hreadyout),
+        .hresp        (dc_hresp),
+        .flush        (flush_d_reg || fence_d_q),
+        .mem_req      (dc_mem_req),
+        .mem_we       (dc_mem_we),
+        .mem_burst    (dc_mem_burst),
+        .mem_uncached (dc_mem_uncached),
+        .mem_addr     (dc_mem_addr),
+        .mem_wdata    (dc_mem_wdata),
+        .mem_wstrb    (dc_mem_wstrb),
+        .mem_rdata    (dc_mem_rdata),
+        .mem_rvalid   (dc_mem_rvalid),
+        .mem_ready    (dc_mem_ready)
     );
+
+    generate
+        if (ENABLE_L2 != 0) begin : gen_l2
+            assign ahb_ic_mem_req   = 1'b0;
+            assign ahb_ic_mem_we    = 1'b0;
+            assign ahb_ic_mem_burst = 1'b0;
+            assign ahb_ic_mem_addr  = {(MEM_ADDR_W-2){1'b0}};
+            assign ahb_ic_mem_wdata = 32'd0;
+            assign ahb_ic_mem_wstrb = 4'b0000;
+
+            l2_cache #(
+                .MEM_ADDR_W (MEM_ADDR_W),
+                .INDEX_BITS (L2_INDEX_BITS)
+            ) u_l2_cache (
+                .clk             (clk),
+                .rst_n           (rst_n),
+                .flush_d         (flush_d_reg),
+                .dc_mem_req      (dc_mem_req),
+                .dc_mem_we       (dc_mem_we),
+                .dc_mem_burst    (dc_mem_burst),
+                .dc_mem_uncached (dc_mem_uncached),
+                .dc_mem_addr     (dc_mem_addr),
+                .dc_mem_wdata    (dc_mem_wdata),
+                .dc_mem_wstrb    (dc_mem_wstrb),
+                .dc_mem_rdata    (dc_mem_rdata),
+                .dc_mem_rvalid   (dc_mem_rvalid),
+                .dc_mem_ready    (dc_mem_ready),
+                .ic_mem_req      (ic_mem_req),
+                .ic_mem_addr     (ic_mem_addr),
+                .ic_mem_rdata    (ic_mem_rdata),
+                .ic_mem_rvalid   (ic_mem_rvalid),
+                .ic_mem_ready    (ic_mem_ready),
+                .mem_req         (ahb_dc_mem_req),
+                .mem_we          (ahb_dc_mem_we),
+                .mem_burst       (ahb_dc_mem_burst),
+                .mem_addr        (ahb_dc_mem_addr),
+                .mem_wdata       (ahb_dc_mem_wdata),
+                .mem_wstrb       (ahb_dc_mem_wstrb),
+                .mem_rdata       (ahb_dc_mem_rdata),
+                .mem_rvalid      (ahb_dc_mem_rvalid),
+                .mem_ready       (ahb_dc_mem_ready)
+            );
+        end else begin : gen_no_l2
+            assign ahb_ic_mem_req   = ic_mem_req;
+            assign ahb_ic_mem_we    = ic_mem_we;
+            assign ahb_ic_mem_burst = ic_mem_burst;
+            assign ahb_ic_mem_addr  = ic_mem_addr;
+            assign ahb_ic_mem_wdata = ic_mem_wdata;
+            assign ahb_ic_mem_wstrb = ic_mem_wstrb;
+            assign ic_mem_rdata     = ahb_ic_mem_rdata;
+            assign ic_mem_rvalid    = ahb_ic_mem_rvalid;
+            assign ic_mem_ready     = ahb_ic_mem_ready;
+
+            assign ahb_dc_mem_req   = dc_mem_req;
+            assign ahb_dc_mem_we    = dc_mem_we;
+            assign ahb_dc_mem_burst = dc_mem_burst;
+            assign ahb_dc_mem_addr  = dc_mem_addr;
+            assign ahb_dc_mem_wdata = dc_mem_wdata;
+            assign ahb_dc_mem_wstrb = dc_mem_wstrb;
+            assign dc_mem_rdata     = ahb_dc_mem_rdata;
+            assign dc_mem_rvalid    = ahb_dc_mem_rvalid;
+            assign dc_mem_ready     = ahb_dc_mem_ready;
+        end
+    endgenerate
 
     timer_irq #(
         .SYS_ID_VAL (SYS_ID_VAL),
@@ -712,7 +770,8 @@ module panovnc_soc #(
     );
 
     audio_i2s_dma #(
-        .MEM_ADDR_W (MEM_ADDR_W)
+        .MEM_ADDR_W  (MEM_ADDR_W),
+        .FIFO_ADDR_W (AUD_FIFO_ADDR_W)
     ) u_audio_i2s (
         .clk            (clk),
         .rst_n          (rst_n),
@@ -744,9 +803,10 @@ module panovnc_soc #(
     );
 
     video_ctrl #(
-        .MEM_ADDR_W (MEM_ADDR_W),
-        .DUAL_HEAD  (DUAL_HEAD),
-        .WIDE_DMA   (WIDE_DMA)
+        .MEM_ADDR_W      (MEM_ADDR_W),
+        .DUAL_HEAD       (DUAL_HEAD),
+        .WIDE_DMA        (WIDE_DMA),
+        .VID_FIFO_ADDR_W (VID_FIFO_ADDR_W)
     ) u_video_ctrl (
         .clk                (clk),
         .rst_n              (rst_n),
@@ -924,7 +984,9 @@ module panovnc_soc #(
 
     eth_mac #(
         .CLK_MHZ      (CLK_MHZ),
-        .SUPPORT_GMII (ETH_SUPPORT_GMII)
+        .SUPPORT_GMII (ETH_SUPPORT_GMII),
+        .RX_RING_BITS (ETH_RX_RING_BITS),
+        .TX_RING_BITS (ETH_TX_RING_BITS)
     ) u_eth_mac (
         .clk             (clk),
         .rst_n           (rst_n),

@@ -80,7 +80,7 @@ module tb_mmu_tlb;
     wire        d_stall;
     wire        tlb_busy;
 
-    hazard3_mmu_tlb #(.NUM_ENTRIES(32), .IDX_W(5)) dut (
+    hazard3_mmu_tlb #(.NUM_ENTRIES(64), .IDX_W(6)) dut (
         .clk            (clk),
         .rst_n          (rst_n),
         .csr_addr       (csr_addr),
@@ -256,14 +256,14 @@ module tb_mmu_tlb;
         check_i(32'h0000_0104, 1'b0, 1'b1, 1'b0, 32'h0000_0104, REASON_NONE, "rst_i");
         check_d(32'h8001_2340, 1'b0, 1'b1, 1'b1, 1'b0, 32'h8001_2340, REASON_NONE, "rst_d");
 
-        // 2. MTLB_RANDOM wraps at MTLB_WIRED
+        // 2. MTLB_RANDOM wraps at MTLB_WIRED (6..63)
         csr_write(CSR_MTLB_WIRED, 32'd6);
-        for (k = 0; k < 40; k = k + 1) begin
+        for (k = 0; k < 80; k = k + 1) begin
             @(posedge clk);
             #1;
             csr_read(CSR_MTLB_RANDOM, r0);
-            if (r0 < 32'd6 || r0 >= 32'd32) begin
-                $display("FAIL: MTLB_RANDOM=%0d out of [6..31]", r0); $fatal(1);
+            if (r0 < 32'd6 || r0 >= 32'd64) begin
+                $display("FAIL: MTLB_RANDOM=%0d out of [6..63]", r0); $fatal(1);
             end
         end
 
@@ -406,17 +406,42 @@ module tb_mmu_tlb;
         csr_read(CSR_MTLB_INDEX, r0);
         if (r0[31] !== 1'b1) begin $display("FAIL: FLUSH_ALL kept slot 0"); $fatal(1); end
 
-        // 10. TLBWR places into [WIRED..31]
+        // 10. TLBWR places into [WIRED..63]
         csr_write(CSR_MTLB_ENTRYHI, 32'h0005_0007);
         csr_write(CSR_MTLB_ENTRYLO, 32'h4050_0000 | FL_C | FL_U | FL_R | FL_V);
         csr_write(CSR_MTLB_CMD,     CMD_TLBWR);
         csr_write(CSR_MTLB_CMD,     CMD_TLBP);
         csr_read(CSR_MTLB_INDEX, r0);
-        if (r0[31] !== 1'b0 || r0[4:0] < 5'd6) begin
+        if (r0[31] !== 1'b0 || r0[5:0] < 6'd6) begin
             $display("FAIL: TLBWR idx=%08x", r0); $fatal(1);
         end
 
-        $display("PASS: tb_mmu_tlb verified pipelined LUTRAM CSRs, uTLB, D-res, segments, permissions, and flush.");
+        // 11. 64-entry high slot (63), 4-entry micro-ITLB (0-cycle), and 4-entry micro-DTLB (1-cycle)
+        csr_write(CSR_MTLB_CMD, CMD_FLUSH_ALL);
+        for (k = 0; k < 4; k = k + 1) begin
+            csr_write(CSR_MTLB_INDEX,   (k == 3) ? 32'd63 : k);
+            csr_write(CSR_MTLB_ENTRYHI, ((32'h0003_0 + k) << 12) | 32'h009);
+            csr_write(CSR_MTLB_ENTRYLO, ((32'h4060_0 + k) << 12) | FL_C | FL_U | FL_R | FL_W | FL_X | FL_D | FL_V);
+            csr_write(CSR_MTLB_CMD,     CMD_TLBWI);
+        end
+        // Probe slot 63
+        csr_write(CSR_MTLB_ENTRYHI, 32'h0003_3009);
+        csr_write(CSR_MTLB_CMD,     CMD_TLBP);
+        csr_read(CSR_MTLB_INDEX, r0);
+        if (r0 !== 32'd63) begin $display("FAIL: slot 63 probe idx=%08x", r0); $fatal(1); end
+        // Warm 4 micro-ITLB and 4 micro-DTLB entries
+        for (k = 0; k < 4; k = k + 1) begin
+            check_i(((32'h0003_0 + k) << 12) | 32'h010, 1'b0, 1'b0, 1'b0, ((32'h4060_0 + k) << 12) | 32'h010, REASON_NONE, "utlb_i_fill");
+            check_d(((32'h0003_0 + k) << 12) | 32'h020, 1'b0, 1'b1, 1'b0, 1'b0, ((32'h4060_0 + k) << 12) | 32'h020, REASON_NONE, "utlb_d_fill");
+        end
+        // Re-verify all 4 entries: secondary slots promote in 1 cycle, then hit in 0 cycles
+        for (k = 0; k < 4; k = k + 1) begin
+            check_i(((32'h0003_0 + k) << 12) | 32'h110, 1'b0, 1'b0, 1'b0, ((32'h4060_0 + k) << 12) | 32'h110, REASON_NONE, "utlb_i_prom4");
+            check_i(((32'h0003_0 + k) << 12) | 32'h120, 1'b0, 1'b1, 1'b0, ((32'h4060_0 + k) << 12) | 32'h120, REASON_NONE, "utlb_i_mru4");
+            check_d(((32'h0003_0 + k) << 12) | 32'h220, 1'b0, 1'b1, 1'b1, 1'b0, ((32'h4060_0 + k) << 12) | 32'h220, REASON_NONE, "utlb_d_hit4");
+        end
+
+        $display("PASS: tb_mmu_tlb verified 64-entry LUTRAM CSRs, 4-entry uTLB I/D, D-res, segments, permissions, and flush.");
         $finish;
     end
 

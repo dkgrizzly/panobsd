@@ -1105,8 +1105,8 @@ if (MMU_TLB != 0) begin: have_mmu_tlb
 	);
 
 	hazard3_mmu_tlb #(
-		.NUM_ENTRIES (32),
-		.IDX_W       (5)
+		.NUM_ENTRIES (TLB_ENTRIES),
+		.IDX_W       (TLB_IDX_W)
 	) mmu_tlb_u (
 		.clk            (clk),
 		.rst_n          (rst_n),

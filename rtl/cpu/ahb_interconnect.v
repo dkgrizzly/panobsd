@@ -5,7 +5,8 @@
 `timescale 1ns / 1ps
 
 module ahb_interconnect #(
-    parameter integer MEM_ADDR_W = 25
+    parameter integer MEM_ADDR_W     = 25,
+    parameter integer BOOT_ADDR_BITS = 10
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -105,12 +106,6 @@ module ahb_interconnect #(
     input  wire        usb_hreadyout,
     input  wire        usb_hresp,
 
-    // Zero-Wait-State Scratchpad SRAM Slave (0x3000_0000, 16 KB)
-    output wire        scratch_hsel,
-    input  wire [31:0] scratch_hrdata,
-    input  wire        scratch_hreadyout,
-    input  wire        scratch_hresp,
-
     // Strict Priority External Memory Masters: VID0 > VID1 > AUD > BLIT > DC > IC
     input  wire                  vid0_mem_req,
     input  wire                  vid0_mem_we,
@@ -203,7 +198,7 @@ module ahb_interconnect #(
         ISEL_IC   = 2'd2,
         ISEL_ERR  = 2'd3;
 
-    wire i_addr_boot = (i_haddr[31:13] == 19'd0); // 8 KB @ 0x0000_0000
+    wire i_addr_boot = (i_haddr[31:BOOT_ADDR_BITS+2] == {(30-BOOT_ADDR_BITS){1'b0}}); // Boot SRAM @ 0x0000_0000
     wire i_addr_ic   = (i_haddr[31:29] == 3'b010) && (i_haddr[28:MEM_ADDR_W] == {(29-MEM_ADDR_W){1'b0}});
 
     assign ia_boot_hsel = i_htrans[1] && i_addr_boot;
@@ -269,11 +264,10 @@ module ahb_interconnect #(
         DSEL_ERR      = 4'd8,
         DSEL_AUD_CTRL = 4'd9,
         DSEL_AUD_I2S  = 4'd10,
-        DSEL_SCRATCH  = 4'd11,
         DSEL_VGA      = 4'd12,
         DSEL_CRYPTO   = 4'd13;
 
-    wire d_addr_boot     = (d_haddr[31:13] == 19'd0);               // 0x0000_0000 (8 KB)
+    wire d_addr_boot     = (d_haddr[31:BOOT_ADDR_BITS+2] == {(30-BOOT_ADDR_BITS){1'b0}}); // 0x0000_0000
     wire d_addr_tim      = (d_haddr[31:12] == 20'h1000_0);          // 0x1000_0000 (4 KB)
     wire d_addr_gpio     = (d_haddr[31:12] == 20'h1000_1);          // 0x1000_1000 (4 KB)
     wire d_addr_spi      = (d_haddr[31:12] == 20'h1000_2);          // 0x1000_2000 (4 KB)
@@ -283,7 +277,6 @@ module ahb_interconnect #(
     wire d_addr_vga      = (d_haddr[31:13] == 19'h0800_3);          // 0x1000_6000 (8 KB)
     wire d_addr_crypto   = (d_haddr[31:12] == 20'h1000_8);          // 0x1000_8000 (4 KB)
     wire d_addr_usb      = (d_haddr[31:19] == 13'h0400);            // 0x2000_0000 (512 KB)
-    wire d_addr_scratch  = (d_haddr[31:14] == 18'h0C000);           // 0x3000_0000 (16 KB)
     wire d_addr_dc       = (d_haddr[31:30] == 2'b01) && (d_haddr[28:MEM_ADDR_W] == {(29-MEM_ADDR_W){1'b0}});
 
     assign db_boot_hsel  = d_htrans[1] && d_addr_boot;
@@ -296,7 +289,6 @@ module ahb_interconnect #(
     assign vga_hsel      = d_htrans[1] && d_addr_vga;
     assign crypto_hsel   = d_htrans[1] && d_addr_crypto;
     assign usb_hsel      = d_htrans[1] && d_addr_usb;
-    assign scratch_hsel  = d_htrans[1] && d_addr_scratch;
     assign dc_hsel       = d_htrans[1] && d_addr_dc;
 
     reg [3:0] d_dph_sel = DSEL_NONE;
@@ -326,8 +318,6 @@ module ahb_interconnect #(
                 d_dph_sel <= DSEL_CRYPTO;
             else if (d_addr_usb)
                 d_dph_sel <= DSEL_USB;
-            else if (d_addr_scratch)
-                d_dph_sel <= DSEL_SCRATCH;
             else if (d_addr_dc)
                 d_dph_sel <= DSEL_DC;
             else
@@ -388,11 +378,6 @@ module ahb_interconnect #(
                 d_hrdata     = usb_hrdata;
                 d_hready_mux = usb_hreadyout;
                 d_hresp_mux  = usb_hresp;
-            end
-            DSEL_SCRATCH: begin
-                d_hrdata     = scratch_hrdata;
-                d_hready_mux = scratch_hreadyout;
-                d_hresp_mux  = scratch_hresp;
             end
             DSEL_DC: begin
                 d_hrdata     = dc_hrdata;

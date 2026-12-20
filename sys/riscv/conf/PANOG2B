@@ -4,25 +4,27 @@
 machine         "riscv"
 cpu             "HAZARD3"
 ident           "PANOG2B"
+timezone	5 dst
+maxusers	128
 
 options         SWAPPAGER
 options         VNODEPAGER
 options         DEVPAGER
 options         DIAGNOSTIC
 options         FIFO
-options         FFS
+options         FFS,QUOTA
+options		KERNFS
+options		FDESC
+options		PROCFS
 
-options         "NKMEMCLUSTERS=256"
+options         "NKMEMCLUSTERS=1024"
 options         "NMBCLUSTERS=64"
 options         "NBUF=64"
 options         "BUFPAGES=64"
 options         "HZ=100"
-options         "TIMEZONE=-4"
-options         "DST=1"
-options         "MAXUSERS=128"
 
 config          vmunix root on md0a swap on none
 
 device          uart0
 device          md0
-pseudo-device   pty 4
+pseudo-device   pty 16

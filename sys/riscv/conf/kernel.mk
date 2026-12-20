@@ -12,7 +12,7 @@ SIZE     := $(RVPREFIX)size
 RVFLAGS  := -march=rv32imac_zba_zbb_zbs_zicsr_zifencei -mabi=ilp32
 KDEFS    := -DKERNEL -D_KERNEL -DPANOG2B -DDIAGNOSTIC -DINET -DNFS \
             -DSWAPPAGER -DVNODEPAGER -DDEVPAGER -DFIFO -DFFS \
-            -DNKMEMCLUSTERS=1024 -DNMBCLUSTERS=512 -DNBUF=256 -DBUFPAGES=512 \
+            -DNKMEMCLUSTERS=1024 -DNMBCLUSTERS=512 -DNBUF=512 -DBUFPAGES=512 \
             -DHZ=100 -DTIMEZONE=0 -DDST=0 -DMAXUSERS=16 -DCONS_MAJOR=17 -DCONS_MINOR=0
 KINC     := -I$(KBUILD) -I$(TOPDIR)/sys/riscv/conf -I$(TOPDIR)/sys
 KCFLAGS  := $(RVFLAGS) -Os -ffreestanding -nostdinc -fno-builtin -fno-pic \
