@@ -13,14 +13,16 @@ options         DEVPAGER
 options         DIAGNOSTIC
 options         FIFO
 options         FFS,QUOTA
-options		KERNFS
-options		FDESC
-options		PROCFS
+options         KERNFS
+options         FDESC
+options         PROCFS
+options         INET
+options         NFS
 
 options         "NKMEMCLUSTERS=1024"
-options         "NMBCLUSTERS=64"
-options         "NBUF=64"
-options         "BUFPAGES=64"
+options         "NMBCLUSTERS=512"
+options         "NBUF=512"
+options         "BUFPAGES=512"
 options         "HZ=100"
 
 config          vmunix root on md0a swap on none

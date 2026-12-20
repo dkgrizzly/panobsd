@@ -9,11 +9,10 @@ LD       := $(RVPREFIX)ld
 OBJCOPY  := $(RVPREFIX)objcopy
 SIZE     := $(RVPREFIX)size
 
+-include $(KBUILD)/kconf.mk
+
 RVFLAGS  := -march=rv32imac_zba_zbb_zbs_zicsr_zifencei -mabi=ilp32
-KDEFS    := -DKERNEL -D_KERNEL -DPANOG2B -DDIAGNOSTIC -DINET -DNFS \
-            -DSWAPPAGER -DVNODEPAGER -DDEVPAGER -DFIFO -DFFS \
-            -DNKMEMCLUSTERS=1024 -DNMBCLUSTERS=512 -DNBUF=512 -DBUFPAGES=512 \
-            -DHZ=100 -DTIMEZONE=0 -DDST=0 -DMAXUSERS=16 -DCONS_MAJOR=17 -DCONS_MINOR=0
+KDEFS    := -DKERNEL -D_KERNEL $(KCONF_DEFS) -DCONS_MAJOR=17 -DCONS_MINOR=0
 KINC     := -I$(KBUILD) -I$(TOPDIR)/sys/riscv/conf -I$(TOPDIR)/sys
 KCFLAGS  := $(RVFLAGS) -Os -ffreestanding -nostdinc -fno-builtin -fno-pic \
             -fcommon -std=gnu89 -Wall -Wno-implicit-int -Wno-implicit-function-declaration \
@@ -173,7 +172,7 @@ LIBKERN_SRCS := $(filter-out $(TOPDIR)/sys/libkern/mcount.c,$(wildcard $(TOPDIR)
 LIBKERN_OBJS := $(patsubst $(TOPDIR)/%.c,$(KBUILD)/obj/%.o,$(LIBKERN_SRCS))
 
 KOBJS := $(KBUILD)/obj/locore.o \
-         $(patsubst %.c,$(KBUILD)/obj/%.o,$(MI_SRCS) $(MD_SRCS)) \
+         $(patsubst %.c,$(KBUILD)/obj/%.o,$(MI_SRCS) $(MD_SRCS) $(KCONF_SRCS)) \
          $(KBUILD)/obj/vnode_if.o
 
 all: $(TOPDIR)/build/vmunix.elf
@@ -189,19 +188,19 @@ $(KBUILD)/vnode_if.h: $(TOPDIR)/sys/kern/vnode_if.src $(TOPDIR)/sys/kern/vnode_i
 $(KBUILD)/vnode_if.c: $(KBUILD)/vnode_if.h
 	@true
 
-$(KBUILD)/obj/locore.o: $(TOPDIR)/sys/riscv/riscv/locore.S $(KBUILD)/machine
+$(KBUILD)/obj/locore.o: $(TOPDIR)/sys/riscv/riscv/locore.S $(KBUILD)/machine $(KBUILD)/kconf.stamp
 	@mkdir -p $(dir $@)
 	$(CC) $(RVFLAGS) -DLOCORE -DKERNEL $(KINC) -c $< -o $@
 
-$(KBUILD)/obj/vnode_if.o: $(KBUILD)/vnode_if.c $(KBUILD)/vnode_if.h $(KBUILD)/machine
+$(KBUILD)/obj/vnode_if.o: $(KBUILD)/vnode_if.c $(KBUILD)/vnode_if.h $(KBUILD)/machine $(KBUILD)/kconf.stamp
 	@mkdir -p $(dir $@)
 	$(CC) $(KCFLAGS) -c $< -o $@
 
-$(KBUILD)/obj/sys/libkern/%.o: $(TOPDIR)/sys/libkern/%.c $(KBUILD)/machine
+$(KBUILD)/obj/sys/libkern/%.o: $(TOPDIR)/sys/libkern/%.c $(KBUILD)/machine $(KBUILD)/kconf.stamp
 	@mkdir -p $(dir $@)
 	$(CC) $(KCFLAGS) -I$(TOPDIR)/sys/libkern -I$(TOPDIR)/include -c $< -o $@
 
-$(KBUILD)/obj/%.o: $(TOPDIR)/%.c $(KBUILD)/vnode_if.h $(KBUILD)/machine
+$(KBUILD)/obj/%.o: $(TOPDIR)/%.c $(KBUILD)/vnode_if.h $(KBUILD)/machine $(KBUILD)/kconf.stamp
 	@mkdir -p $(dir $@)
 	$(CC) $(KCFLAGS) -c $< -o $@
 

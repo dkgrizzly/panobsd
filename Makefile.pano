@@ -374,8 +374,11 @@ test-nfs-boot-host: $(BUILD_DIR) sim/test_nfs_boot_host.c sys/riscv/riscv/nfs_bo
 		sim/test_nfs_boot_host.c sys/riscv/riscv/nfs_boot_pano.c -o $(BUILD_DIR)/test_nfs_boot_host
 	$(HOST_SAN_ENV) ./$(BUILD_DIR)/test_nfs_boot_host
 
-.PHONY: kernel userland ramdisk test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-rcorder-host test-nfs-boot-host
-kernel: $(BUILD_DIR)
+.PHONY: kernel-config kernel userland ramdisk test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-rcorder-host test-nfs-boot-host
+kernel-config: $(BUILD_DIR)
+	$(PYTHON) tools/kconfig.py sys/riscv/conf/PANOG2B $(BUILD_DIR)/kernel
+
+kernel: kernel-config
 	$(MAKE) -f sys/riscv/conf/kernel.mk TOPDIR=$(CURDIR) KBUILD=$(CURDIR)/$(BUILD_DIR)/kernel RVPREFIX=$(RV_PREFIX)
 
 $(BUILD_DIR)/bmake: $(BUILD_DIR) $(wildcard usr.bin/make/*.c usr.bin/make/*.h usr.bin/make/lst.lib/*.c)
