@@ -67,7 +67,7 @@ void test_m2_kernel_main(uint32_t bootinfo_phys, uint32_t magic)
         bi->version != PANOBSD_BOOTINFO_VERSION ||
         bi->size != sizeof(panobsd_bootinfo_t) ||
         bi->mem_base != 0x40000000u ||
-        bi->mem_size != 0x08000000u) {
+        bi->mem_size != PANOBOOT_MEM_SIZE) {
         k_puts("M2_KERNEL_FAIL: header\n");
         return;
     }
@@ -77,6 +77,25 @@ void test_m2_kernel_main(uint32_t bootinfo_phys, uint32_t magic)
         return;
     }
 
+#ifdef PANOBOOT_G1
+    if (bi->fb_phys != PANOBOOT_FB_PHYS || bi->sys_id != 0x50560001u) {
+        k_puts("M2_KERNEL_FAIL: g1 fields\n");
+        return;
+    }
+    if (bi->ramdisk_size != 0u) {
+        if (bi->ramdisk_phys != PANOBOOT_RAMDISK_ADDR || bi->ramdisk_size < 16u) {
+            k_puts("M2_KERNEL_FAIL: ramdisk missing\n");
+            return;
+        }
+        const volatile uint8_t *rd =
+            (const volatile uint8_t *)(uintptr_t)(bi->ramdisk_phys + 0x40000000u);
+        if (rd[0] != 'M' || rd[1] != 'D' || rd[2] != '0' || rd[3] != '!') {
+            k_puts("M2_KERNEL_FAIL: ramdisk magic\n");
+            return;
+        }
+    }
+    k_puts("G1_BOOT_KERNEL_PASS\n");
+#else
     if (bi->ramdisk_phys != PANOBOOT_RAMDISK_ADDR || bi->ramdisk_size < 16u) {
         k_puts("M2_KERNEL_FAIL: ramdisk missing\n");
         return;
@@ -90,6 +109,7 @@ void test_m2_kernel_main(uint32_t bootinfo_phys, uint32_t magic)
     }
 
     k_puts("M2_KERNEL_BOOT_PASS\n");
+#endif
     while ((UART_STAT_K1 & 2u) == 0u)
         ;
 

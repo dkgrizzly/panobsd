@@ -62,10 +62,17 @@ void boot_cfg_defaults(panoboot_cfg_t *cfg)
     cfg->autoboot    = 1u;
     cfg->tftp_port   = 69u;
     cfg->mask        = 0xFFFFFF00u;
+#ifdef PANOBOOT_G1
+    copy_str_safe(cfg->boot_source,  sizeof(cfg->boot_source),  "usb");
+    copy_str_safe(cfg->kernel,       sizeof(cfg->kernel),       "/vmunix");
+    copy_str_safe(cfg->ramdisk,      sizeof(cfg->ramdisk),      "none");
+    copy_str_safe(cfg->bootargs,     sizeof(cfg->bootargs),     "console=fb0 root=sd0a");
+#else
     copy_str_safe(cfg->boot_source,  sizeof(cfg->boot_source),  "spifs");
     copy_str_safe(cfg->kernel,       sizeof(cfg->kernel),       "/boot/vmunix");
     copy_str_safe(cfg->ramdisk,      sizeof(cfg->ramdisk),      "/boot/ramdisk.fs");
     copy_str_safe(cfg->bootargs,     sizeof(cfg->bootargs),     "console=uart0 root=md0");
+#endif
     copy_str_safe(cfg->net_mode,     sizeof(cfg->net_mode),     "dhcp");
     copy_str_safe(cfg->tftp_kernel,  sizeof(cfg->tftp_kernel),  "vmunix");
     copy_str_safe(cfg->tftp_ramdisk, sizeof(cfg->tftp_ramdisk), "ramdisk.fs");

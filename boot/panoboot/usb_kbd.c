@@ -207,6 +207,11 @@ int usb_kbd_count(void)
     return g_kbd_cnt;
 }
 
+void usb_kbd_set_count(int cnt)
+{
+    g_kbd_cnt = cnt;
+}
+
 #ifdef PANOBOOT_HOST_TEST
 
 void usb_kbd_init(void) { usb_kbd_reset_state(); }
@@ -233,6 +238,10 @@ int  usb_msc_bulk_xfer(uint8_t ep, int dir_in, uint16_t mps,
     (void)ep; (void)dir_in; (void)mps; (void)dt_io; (void)buf; (void)len;
     return -1;
 }
+
+#elif defined(PANOBOOT_G1)
+
+/* G1 ISP1760BE + USB2513 host transport implemented in usb_isp1760_boot.c */
 
 #else
 

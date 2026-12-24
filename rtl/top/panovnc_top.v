@@ -141,16 +141,19 @@ module panovnc_top (
     end
 
     wire pix0_clk;
+    wire idt_clk_meas;
 `ifdef SIMULATION
-    assign idt_iclk   = clk_24;
-    assign uhub_clkin = clk_24;
-    assign usb_clkin  = clk_12_q;
-    assign eth_refclk = clk_25;
-    assign pix0_clk   = vid0_clk_sel_ext ? idt_clk1 : clk_25;
-    assign vga_clk    = ~pix0_clk;
+    assign idt_iclk     = clk_24;
+    assign uhub_clkin   = clk_24;
+    assign usb_clkin    = clk_12_q;
+    assign eth_refclk   = clk_25;
+    assign pix0_clk     = vid0_clk_sel_ext ? idt_clk1 : clk_25;
+    assign vga_clk      = ~pix0_clk;
+    assign idt_clk_meas = idt_clk1;
 `else
     wire idt_clk1_ibuf;
     IBUFG u_ibufg_idt (.I(idt_clk1), .O(idt_clk1_ibuf));
+    assign idt_clk_meas = idt_clk1_ibuf;
 
     BUFGMUX u_bufgmux_pix0 (
         .I0 (clk_25),
@@ -256,18 +259,30 @@ module panovnc_top (
     );
 
     panovnc_soc #(
-        .BOOT_INIT_HEX     ("build/boot.hex"),
-        .CLK_MHZ           (8'd25),
-        .SYS_ID_VAL        (32'h5056_0001),
-        .BTN_ACTIVE_LOW    (0),
-        .LED_ACTIVE_LOW    (1),
-        .MEM_ADDR_W        (25),
-        .INTERNAL_MCLK_SEL (0),
-        .DUAL_HEAD         (0),
-        .USB_MODE_ULPI     (0),
-        .ETH_SUPPORT_GMII  (0),
+        .BOOT_INIT_HEX         ("build/boot.hex"),
+        .CLK_MHZ               (8'd25),
+        .SYS_ID_VAL            (32'h5056_0001),
+        .BTN_ACTIVE_LOW        (0),
+        .LED_ACTIVE_LOW        (1),
+        .MEM_ADDR_W            (25),
+        .INTERNAL_MCLK_SEL     (0),
+        .DUAL_HEAD             (0),
+        .USB_MODE_ULPI         (0),
+        .ETH_SUPPORT_GMII      (0),
         .CRYPTO_ENABLE_AES_DEC (0),
-        .CRYPTO_ENABLE_CHACHA  (0)
+        .CRYPTO_ENABLE_CHACHA  (0),
+        .WIDE_DMA              (0),
+        .BOOT_ADDR_BITS        (10),
+        .DCACHE_INDEX_BITS     (9),
+        .ENABLE_L2             (0),
+        .TLB_ENTRIES           (32),
+        .TLB_IDX_W             (5),
+        .VID_FIFO_ADDR_W       (10),
+        .ETH_RX_RING_BITS      (2),
+        .ETH_TX_RING_BITS      (0),
+        .ENABLE_AUDIO          (0),
+        .ENABLE_CRYPTO         (0),
+        .PALETTE_USE_BRAM      (1)
     ) u_soc (
         .clk                (clk_25),
         .rst_n              (soc_rst_n),
@@ -301,7 +316,7 @@ module panovnc_top (
         .uart_rxd           (uart_rxd),
         .soft_reset_req     (soft_reset_req),
         .lpddr_rd_tap       (lpddr_rd_tap),
-        .audio_mclk_in      (pix0_clk),
+        .audio_mclk_in      (idt_clk_meas),
         .audio_bclk         (),
         .audio_daclrc       (),
         .audio_dacdat       (),

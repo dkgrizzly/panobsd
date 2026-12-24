@@ -18,10 +18,12 @@
 #include "../boot/panoboot/usb_msc.h"
 #include "../boot/panoboot/ffs_ro.h"
 
-int panovnc_host_is_g2(void) { return 1; }
+static int g_host_is_g2 = 1;
+int panovnc_host_is_g2(void) { return g_host_is_g2; }
 
-// Simulated 16 MB Micron M25P128 SPI NOR flash
-#define FLASH_BYTES (16u * 1024u * 1024u)
+// Simulated up to 16 MB Micron SPI NOR flash (M25P128 on G2, M25P80 1 MB on G1)
+#define FLASH_BYTES    (16u * 1024u * 1024u)
+#define G1_FLASH_BYTES (1024u * 1024u)
 static uint8_t  g_flash[FLASH_BYTES];
 static int      g_spi_cs      = 0;
 static uint32_t g_spi_byte_ix = 0u;
@@ -55,11 +57,11 @@ uint8_t host_spi_xfer(uint8_t v)
     }
     switch (g_spi_cmd) {
     case 0xABu:
-        return (ix == 4u) ? 0x17u : 0xFFu;
+        return (ix == 4u) ? (g_host_is_g2 ? 0x17u : 0x13u) : 0xFFu;
     case 0x9Fu:
         if (ix == 1u) return 0x20u;
         if (ix == 2u) return 0x20u;
-        if (ix == 3u) return 0x18u;
+        if (ix == 3u) return g_host_is_g2 ? 0x18u : 0x14u;
         return 0xFFu;
     case 0x05u:
         return g_spi_sr & ~0x01u;
@@ -72,12 +74,14 @@ uint8_t host_spi_xfer(uint8_t v)
             g_spi_addr = ((g_spi_addr << 8) | v) & 0xFFFFFFu;
             return 0xFFu;
         }
-        return g_flash[(g_spi_addr++) & (FLASH_BYTES - 1u)];
+        return g_flash[(g_spi_addr++) & ((g_host_is_g2 ? FLASH_BYTES : G1_FLASH_BYTES) - 1u)];
     case 0xD8u:
         if (ix <= 3u) {
             g_spi_addr = ((g_spi_addr << 8) | v) & 0xFFFFFFu;
-            if (ix == 3u && g_spi_wren)
-                memset(g_flash + (g_spi_addr & ~(G2_FLASH_SECTOR_SIZE - 1u)), 0xFF, G2_FLASH_SECTOR_SIZE);
+            if (ix == 3u && g_spi_wren) {
+                uint32_t sec_sz = g_host_is_g2 ? G2_FLASH_SECTOR_SIZE : G1_FLASH_SECTOR_SIZE;
+                memset(g_flash + (g_spi_addr & ~(sec_sz - 1u)), 0xFF, sec_sz);
+            }
         }
         return 0xFFu;
     case 0x02u:
@@ -614,11 +618,63 @@ static void test_ffs_ro(void)
     printf("PASS: test_ffs_ro\n");
 }
 
+static void test_g1_ptcf_pbcg(void)
+{
+    g_host_is_g2 = 0;
+    memset(g_flash, 0xFF, sizeof(g_flash));
+    g_spi_sr = 0x1Cu;
+    g_spi_wren = 0;
+
+    uint32_t rdid = spi_flash_rdid();
+    assert(rdid == 0x202014u);
+    assert(spi_flash_detect_bytes(rdid) == G1_FLASH_BYTES);
+
+    // 1) Write PTCF bytes at 0x0F0000 and verify PBCG read returns missing
+    const uint8_t ptcf_blob[32] = {
+        0x50, 0x54, 0x43, 0x46, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x1c, 0x23, 0xca, 0xfe, 0x01, 0x11, 0x22,
+        0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa,
+        0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00, 0x12, 0x34
+    };
+    assert(spi_flash_ptcf_write_sync(ptcf_blob, (uint32_t)sizeof(ptcf_blob)) == 0);
+    char cfg_out[256];
+    uint32_t out_len = 0u;
+    assert(spi_flash_bootcfg_read(cfg_out, sizeof(cfg_out), &out_len) < 0);
+
+    // 2) Write PBCG block at 0x0F1000; 64 KB RMW must preserve PTCF at 0x0F0000
+    const char *cfg1 = "boot_source=usb\nusb_kernel=/vmunix\nbootargs=console=fb0 root=sd0a\n";
+    assert(spi_flash_bootcfg_write(cfg1, (uint32_t)strlen(cfg1)) == 0);
+    assert(spi_flash_bootcfg_read(cfg_out, sizeof(cfg_out), &out_len) == 0);
+    assert(out_len == (uint32_t)strlen(cfg1));
+    assert(strcmp(cfg_out, cfg1) == 0);
+    uint8_t ptcf_rb[32];
+    assert(spi_flash_ptcf_read_raw(ptcf_rb, (uint32_t)sizeof(ptcf_rb)) == 0);
+    assert(memcmp(ptcf_rb, ptcf_blob, sizeof(ptcf_blob)) == 0);
+
+    // 3) Rewrite PTCF via 64 KB RMW; must preserve PBCG at 0x0F1000
+    uint8_t ptcf_blob2[32];
+    memcpy(ptcf_blob2, ptcf_blob, sizeof(ptcf_blob2));
+    ptcf_blob2[13] = 0x99u;
+    assert(spi_flash_ptcf_write_sync(ptcf_blob2, (uint32_t)sizeof(ptcf_blob2)) == 0);
+    assert(spi_flash_bootcfg_read(cfg_out, sizeof(cfg_out), &out_len) == 0);
+    assert(strcmp(cfg_out, cfg1) == 0);
+    assert(spi_flash_ptcf_read_raw(ptcf_rb, (uint32_t)sizeof(ptcf_rb)) == 0);
+    assert(memcmp(ptcf_rb, ptcf_blob2, sizeof(ptcf_blob2)) == 0);
+
+    // 4) Flip a byte inside PBCG payload and confirm CRC-32 check rejects it
+    g_flash[ptcf_flash_offset() + SPI_FLASH_BOOTCFG_OFFSET_IN_SEC + 20u] ^= 0x55u;
+    assert(spi_flash_bootcfg_read(cfg_out, sizeof(cfg_out), &out_len) == -3);
+
+    g_host_is_g2 = 1;
+    printf("PASS: test_g1_ptcf_pbcg\n");
+}
+
 int main(void)
 {
     test_boot_cfg();
     test_elf_loader();
     test_spifs_and_flash_prot();
+    test_g1_ptcf_pbcg();
     test_net_and_tftp();
     test_usb_kbd();
     test_ffs_ro();

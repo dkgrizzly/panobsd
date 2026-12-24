@@ -50,61 +50,11 @@
 #define USB_SPEED_HIGH      2u
 
 #define USB_MAX_DEVS        8u
-#define USB_MAX_HID_EPS     4u
-#define HID_MAX_REPORTS     8u
-#define HID_MAX_BUTTONS     5u
 #define HID_RING_CAP        64u
 
 extern void fbtty_input_char __P((int c));
 extern void fb_pano_cursor_move __P((int16_t x, int16_t y));
 extern void fb_pano_get_bounds __P((u_int16_t *w, u_int16_t *h));
-
-struct hid_field {
-    u_int8_t  present;
-    u_int8_t  bit_size;
-    u_int8_t  is_signed;
-    u_int16_t bit_offset;
-    int32_t   lmin;
-    int32_t   lmax;
-};
-
-struct hid_report_fmt {
-    u_int8_t  report_id;
-    u_int8_t  kinds;       /* 1=kbd, 2=mouse */
-    u_int16_t total_bits;
-    u_int8_t  has_mod_bits;
-    u_int16_t mod_bit_offset;
-    u_int16_t key_array_bit_offset;
-    u_int8_t  key_array_count;
-    u_int8_t  nkro_present;
-    u_int8_t  nkro_usage_min;
-    u_int16_t nkro_bit_offset;
-    u_int16_t nkro_bit_count;
-    u_int8_t  button_count;
-    u_int16_t button_bit_offset[HID_MAX_BUTTONS];
-    struct hid_field rel_x;
-    struct hid_field rel_y;
-    struct hid_field abs_x;
-    struct hid_field abs_y;
-    struct hid_field wheel_v;
-    struct hid_field wheel_h;
-};
-
-struct ulpi_hid_ep {
-    u_int8_t  active;
-    u_int8_t  iface;
-    u_int8_t  proto;       /* 1=kbd, 2=mouse, 0=report-parsed */
-    u_int8_t  ep_in;
-    u_int8_t  dt_in;
-    u_int8_t  mps_in;
-    u_int8_t  has_report_ids;
-    u_int8_t  report_count;
-    u_int16_t rdesc_len;
-    u_int8_t  last_keys[6];
-    u_int8_t  last_mods;
-    u_int8_t  last_nkro[32];
-    struct hid_report_fmt reports[HID_MAX_REPORTS];
-};
 
 struct ulpi_usb_dev {
     u_int8_t  addr;
@@ -778,8 +728,8 @@ find_report_slot(struct ulpi_hid_ep *hep, u_int8_t rep_id)
     return &hep->reports[i];
 }
 
-static void
-parse_hid_report_desc(struct ulpi_hid_ep *hep, const u_int8_t *desc, u_int16_t dlen)
+void
+usb_hid_parse_report_desc(struct ulpi_hid_ep *hep, const u_int8_t *desc, u_int16_t dlen)
 {
     struct {
         u_int32_t page;
@@ -955,8 +905,8 @@ hid_scale_abs(int32_t raw, const struct hid_field *f, u_int16_t max_px)
     return (int16_t)((num * (u_int32_t)(max_px - 1u) + (den >> 1)) / den);
 }
 
-static void
-decode_hid_packet(struct ulpi_hid_ep *hep, const u_int8_t *buf, u_int32_t len)
+void
+usb_hid_decode_packet(struct ulpi_hid_ep *hep, const u_int8_t *buf, u_int32_t len)
 {
     struct hid_report_fmt *rep = NULL;
     u_int8_t i;
@@ -1269,7 +1219,7 @@ ulpi_enum_dev(u_int8_t speed, const struct ulpi_usb_dev *hub, u_int8_t parent_po
         if (want > 0u) {
             int got = ulpi_ctrl_xfer(dev, 0x81u, 0x06u, 0x2200u, hep->iface, rdesc, want);
             if (got > 0)
-                parse_hid_report_desc(hep, rdesc, (u_int16_t)got);
+                usb_hid_parse_report_desc(hep, rdesc, (u_int16_t)got);
         }
         printf("ukbd/ums: addr=%u ep=0x%02x vid=0x%04x pid=0x%04x proto=%u rdesc=%u\n",
             dev->addr, hep->ep_in, dev->vid, dev->pid, hep->proto, (unsigned)hep->rdesc_len);
@@ -1362,7 +1312,7 @@ ulpi_poll_tick(void *arg)
             rc = ulpi_pkt_xfer(dev, hep->ep_in & 0xFu, ULPI_PID_IN,
                 &hep->dt_in, buf, hep->mps_in, 0u);
             if (rc > 0) {
-                decode_hid_packet(hep, buf, (u_int32_t)rc);
+                usb_hid_decode_packet(hep, buf, (u_int32_t)rc);
             } else if (rc == -2) {
                 (void)ulpi_ctrl_xfer(dev, 0x02u, 0x01u, 0u, hep->ep_in, NULL, 0u);
                 hep->dt_in = 0u;
@@ -1387,6 +1337,10 @@ ulpi_pano_attach(int unit)
 
     if (unit != 0)
         return;
+    if (PANO_IS_G1()) {
+        isp1760_pano_attach(unit);
+        return;
+    }
 
     bzero(usb_devs, sizeof(usb_devs));
     bzero(ulpi_port_retries, sizeof(ulpi_port_retries));
@@ -1527,6 +1481,8 @@ ulpi_msc_rescan(void)
 {
     int i, s, count = 0;
 
+    if (PANO_IS_G1())
+        return isp1760_msc_rescan();
     if (!ulpi_host_online)
         return -1;
 
@@ -1553,6 +1509,8 @@ ulpi_msc_get_info(int unit, struct ulpi_msc_info *out)
     int idx;
     const struct ulpi_usb_dev *dev;
 
+    if (PANO_IS_G1())
+        return isp1760_msc_get_info(unit, out);
     if (!out)
         return -1;
     bzero(out, sizeof(*out));
@@ -1583,6 +1541,9 @@ ulpi_msc_ctrl_xfer(int unit, u_int8_t bmRequestType, u_int8_t bRequest,
 {
     int idx, s, rc;
 
+    if (PANO_IS_G1())
+        return isp1760_msc_ctrl_xfer(unit, bmRequestType, bRequest,
+            wValue, wIndex, data, wLength);
     if (unit < 0 || unit >= 2 || !ulpi_host_online)
         return -1;
     idx = ulpi_msc_slots[unit];
@@ -1608,6 +1569,8 @@ ulpi_msc_bulk_xfer(int unit, u_int8_t ep, int dir_in, u_int16_t mps,
     u_int16_t max_mps;
     u_int32_t done = 0;
 
+    if (PANO_IS_G1())
+        return isp1760_msc_bulk_xfer(unit, ep, dir_in, mps, dt_io, buf, len);
     if (unit < 0 || unit >= 2 || !ulpi_host_online)
         return -1;
     idx = ulpi_msc_slots[unit];

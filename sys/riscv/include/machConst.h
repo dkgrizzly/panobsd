@@ -51,6 +51,10 @@
  */
 #define PANO_SYS_BASE           0xB0000000u
 #define PANO_SYS_ID             (*(volatile unsigned *)(PANO_SYS_BASE + 0x00u))
+#define PANO_SYS_ID_G1          0x50560001u
+#define PANO_SYS_ID_G2          0x50560002u
+#define PANO_SYS_ID_G2C         0x50560102u
+#define PANO_IS_G1()            (PANO_SYS_ID == PANO_SYS_ID_G1)
 #define PANO_SYS_STATUS         (*(volatile unsigned *)(PANO_SYS_BASE + 0x04u))
 #define PANO_CACHE_CTRL         (*(volatile unsigned *)(PANO_SYS_BASE + 0x08u))
 #define PANO_SOFT_RESET         (*(volatile unsigned *)(PANO_SYS_BASE + 0x0Cu))
@@ -85,12 +89,18 @@
 #define PANO_CRYPTO_BASE        0xB0008000u
 #define PANO_ULPI_BASE          0xB2000000u
 #define PANO_ULPI_BRIDGE_BASE   0xB2040000u
+#define PANO_ISP_BASE           0xB2000000u
+#define PANO_ISP_BRIDGE_BASE    0xB2040000u
+#define PANO_USB_BRIDGE_STAT    (*(volatile unsigned *)(PANO_ISP_BRIDGE_BASE + 0x04u))
+#define PANO_USB_BRIDGE_DCM_OK  (1u << 0)
 
 /*
  * Audio Clock Synthesizer (IDT / G2 Audio DCMs) & WM8750 I2C (KSEG1)
  */
 #define PANO_IDT_WORD           (*(volatile unsigned *)(PANO_AUD_CTRL_BASE + 0x00u))
 #define PANO_IDT_STATUS         (*(volatile unsigned *)(PANO_AUD_CTRL_BASE + 0x04u))
+#define PANO_IDT_BUSY           (1u << 0)
+#define PANO_IDT_VGA_25175KHZ   0x325CACu
 #define PANO_AUD_I2C_CTRL       (*(volatile unsigned *)(PANO_AUD_CTRL_BASE + 0x10u))
 #define PANO_AUD_I2C_CMD        (*(volatile unsigned *)(PANO_AUD_CTRL_BASE + 0x14u))
 #define PANO_AUD_I2C_STATUS     (*(volatile unsigned *)(PANO_AUD_CTRL_BASE + 0x18u))

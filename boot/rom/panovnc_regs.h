@@ -80,6 +80,7 @@
 #define REG_I2C_STATUS    REG32(IDT_I2C_BASE + 0x18u)
 
 #define IDT_BUSY          (1u << 0)
+#define IDT_WORD_VGA_640x480_25175KHZ 0x325CACu
 
 // Display Controller, 2D Blitter & 64x64 Hardware Cursor (0x1000_6000 - 0x1000_7FFF)
 #define VID_BASE          0x10006000u

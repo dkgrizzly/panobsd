@@ -64,8 +64,8 @@ mmrw(dev_t dev, struct uio *uio, int flags)
                  v + c <= KSEG0_BASE + ctob(physmem)) ||
                 (v >= KSEG1_MEM_BASE && v + c >= v &&
                  v + c <= KSEG1_MEM_BASE + ctob(physmem)) ||
-                (v >= PHYS_TO_KSEG1(PANOBSD_MSGBUF_ADDR) && v + c >= v &&
-                 v + c <= PHYS_TO_KSEG1(PANOBSD_MSGBUF_ADDR) + NBPG) ||
+                (v >= PHYS_TO_KSEG1(panobsd_msgbuf_phys) && v + c >= v &&
+                 v + c <= PHYS_TO_KSEG1(panobsd_msgbuf_phys) + NBPG) ||
                 (v >= VM_MIN_KERNEL_ADDRESS && v + c >= v &&
                  kernacc((caddr_t)v, c, uio->uio_rw == UIO_READ ? B_READ : B_WRITE))) {
                 error = uiomove((caddr_t)v, (int)c, uio);

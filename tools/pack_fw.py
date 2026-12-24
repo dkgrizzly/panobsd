@@ -10,6 +10,10 @@ import zlib
 PTFW_MAGIC = 0x57465450  # "PTFW"
 PTFW_VERSION = 1
 PTFW_HEADER_SIZE = 32
+PBCG_MAGIC = 0x47434250  # "PBCG"
+PBCG_VERSION = 1
+PBCG_FLASH_OFFSET = 0x0F1000
+PBCG_MAX_TEXT = 2048
 MAX_FW_SLOT_BYTES = 192 * 1024  # 196,608 bytes (sectors 12..14 of M25P80)
 FW_FLASH_OFFSET = 0x0C0000
 FLASH_SIZE = 1024 * 1024
@@ -181,6 +185,7 @@ def main() -> int:
     ap.add_argument("--g2", action="store_true", help="Emit sparse G2 16 MB M25P128 $readmemh (@8c000d MAC + @900000 PTFW)")
     ap.add_argument("--max-slot", type=lambda x: int(x, 0), default=None, help="Maximum SPI app slot bytes")
     ap.add_argument("--spifs-bin", help="Optional LittleFS SPIFS binary embedded at @980000 in --g2 --flash-hex mode")
+    ap.add_argument("--pbcg-cfg", help="Optional boot.cfg text embedded as PBCG block at 0x0F1000 in G1 1 MB flash image")
     ap.add_argument("--factory-mac", default="ca:fe:02", help="3-byte G2 factory MAC suffix (hex colon-separated)")
     args = ap.parse_args()
 
@@ -229,6 +234,15 @@ def main() -> int:
         else:
             flash = bytearray([0xFF] * FLASH_SIZE)
             flash[FW_FLASH_OFFSET:FW_FLASH_OFFSET + len(ptfw)] = ptfw
+            if args.pbcg_cfg:
+                with open(args.pbcg_cfg, "rb") as cf:
+                    cfg_bytes = cf.read()
+                if not (1 <= len(cfg_bytes) <= PBCG_MAX_TEXT):
+                    raise SystemExit(f"--pbcg-cfg size {len(cfg_bytes)} outside [1, {PBCG_MAX_TEXT}]")
+                pbcg_crc = zlib.crc32(cfg_bytes) & 0xFFFFFFFF
+                pbcg_hdr = struct.pack("<4I", PBCG_MAGIC, PBCG_VERSION, len(cfg_bytes), pbcg_crc)
+                flash[PBCG_FLASH_OFFSET:PBCG_FLASH_OFFSET + len(pbcg_hdr)] = pbcg_hdr
+                flash[PBCG_FLASH_OFFSET + len(pbcg_hdr):PBCG_FLASH_OFFSET + len(pbcg_hdr) + len(cfg_bytes)] = cfg_bytes
             if args.flash_bin:
                 with open(args.flash_bin, "wb") as f:
                     f.write(flash)

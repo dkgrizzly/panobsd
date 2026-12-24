@@ -1,9 +1,9 @@
 #
-# PanoBSD machine configuration: Pano Logic G2 Rev B (PANOG2B)
+# PanoBSD unified machine configuration: Panologic G1 & G2 Rev B (PANO)
 #
 machine         "riscv"
 cpu             "HAZARD3"
-ident           "PANOG2B"
+ident           "PANO"
 timezone	5 dst
 maxusers	128
 

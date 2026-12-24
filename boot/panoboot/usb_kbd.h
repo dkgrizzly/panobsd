@@ -22,6 +22,7 @@ int  usb_msc_bulk_xfer(uint8_t ep, int dir_in, uint16_t mps,
                        uint8_t *dt_io, void *buf, uint32_t len);
 
 void usb_kbd_reset_state(void);
+void usb_kbd_set_count(int cnt);
 int  usb_kbd_usage_to_ascii(uint8_t usage, uint8_t mods, int caps_lock);
 void usb_kbd_decode_boot_report(uint8_t last_keys[6], const uint8_t *buf, uint32_t len);
 

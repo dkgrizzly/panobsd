@@ -181,6 +181,19 @@ static int flash_program_page(uint32_t addr, const uint8_t *src, uint32_t len)
     return flash_wait_ready(50000u);
 }
 
+#ifdef PANOVNC_HOST_BOARD_HOOK
+extern int panovnc_host_is_g2(void);
+static inline uint32_t current_sys_id(void)
+{
+    int g2 = panovnc_host_is_g2();
+    if (g2 == 2) return SYS_ID_G2C;
+    if (g2 == 1) return SYS_ID_G2;
+    return SYS_ID_G1;
+}
+#else
+static inline uint32_t current_sys_id(void) { return REG_SYS_ID; }
+#endif
+
 static int has_xilinx_sync(const uint8_t *data, uint32_t len)
 {
     uint32_t lim = (len < 256u) ? len : 256u;
@@ -196,10 +209,24 @@ int spi_flash_is_slot_allowed(uint32_t sys_id, uint32_t flash_off, uint32_t len)
 {
     if (len == 0u || flash_off > 0x01000000u || len > 0x01000000u || (flash_off + len) > 0x01000000u)
         return 0;
+    if (sys_id == SYS_ID_G1) {
+        if (flash_off == 0x00000000u && len <= 0x000C0000u)
+            return 1;
+        if (flash_off == PTFW_FLASH_OFFSET && len <= PTFW_MAX_SLOT)
+            return 1;
+        return 0;
+    }
     if (sys_id == SYS_ID_G2) {
         if (flash_off == G2_GATEWARE_FLASH_OFFSET && len <= G2_GATEWARE_MAX_SLOT)
             return 1;
         if (flash_off == G2_PTFW_FLASH_OFFSET && len <= G2_PTFW_MAX_SLOT)
+            return 1;
+        return 0;
+    }
+    if (sys_id == SYS_ID_G2C) {
+        if (flash_off == G2C_GATEWARE_FLASH_OFFSET && len <= G2C_GATEWARE_MAX_SLOT)
+            return 1;
+        if (flash_off == G2C_PTFW_FLASH_OFFSET && len <= G2C_PTFW_MAX_SLOT)
             return 1;
         return 0;
     }
@@ -210,14 +237,15 @@ int spi_flash_write_image(uint32_t flash_off, const uint8_t *data, uint32_t len)
 {
     if (!data || len == 0u)
         return -1;
-    if (!spi_flash_is_slot_allowed(SYS_ID_G2, flash_off, len))
+    uint32_t sys_id = current_sys_id();
+    if (!spi_flash_is_slot_allowed(sys_id, flash_off, len))
         return -4;
 
-    if (flash_off == G2_GATEWARE_FLASH_OFFSET) {
+    if (flash_off == gateware_flash_offset()) {
         if (len < 64u || !has_xilinx_sync(data, len))
             return -2;
-    } else if (flash_off == G2_PTFW_FLASH_OFFSET) {
-        if (len < (uint32_t)sizeof(ptfw_header_t) || len > G2_PTFW_MAX_SLOT)
+    } else if (flash_off == ptfw_flash_offset()) {
+        if (len < (uint32_t)sizeof(ptfw_header_t) || len > ptfw_max_slot())
             return -3;
         ptfw_header_t hdr;
         memcpy(&hdr, data, sizeof(hdr));
@@ -225,7 +253,7 @@ int spi_flash_write_image(uint32_t flash_off, const uint8_t *data, uint32_t len)
             return -3;
         if (pb_crc32(data, (uint32_t)(sizeof(hdr) - 4u)) != hdr.header_crc32)
             return -3;
-        uint32_t dram_size = 0x08000000u;
+        uint32_t dram_size = BOARD_IS_G2() ? 0x08000000u : 0x02000000u;
         if (hdr.comp_size == 0u || ((uint32_t)sizeof(hdr) + hdr.comp_size) != len ||
             hdr.uncomp_size == 0u || hdr.uncomp_size > 0x00200000u ||
             (hdr.load_addr & 3u) != 0u || hdr.load_addr < DRAM_CACHED_BASE ||
@@ -249,7 +277,8 @@ int spi_flash_write_image(uint32_t flash_off, const uint8_t *data, uint32_t len)
     if (flash_clear_bp() != 0)
         return -6;
 
-    for (uint32_t sec = flash_off; sec < (flash_off + len); sec += G2_FLASH_SECTOR_SIZE) {
+    uint32_t sec_sz = flash_sector_size();
+    for (uint32_t sec = flash_off; sec < (flash_off + len); sec += sec_sz) {
         if (flash_erase_sector_256k(sec) != 0)
             return -7;
     }
@@ -472,11 +501,60 @@ int spi_flash_region_erase_4k(uint32_t off)
     return 0;
 }
 
+static int sector_program_rmw(uint32_t sec_base, uint32_t sec_sz,
+                              uint32_t sub_off, const uint8_t *patch, uint32_t patch_len)
+{
+    if ((sub_off + patch_len) > sec_sz)
+        return -1;
+    if (!g_flash_woken)
+        (void)spi_flash_wakeup();
+    if (flash_clear_bp() != 0)
+        return -6;
+
+    uint8_t *buf = sc_buf();
+    spi_flash_read(sec_base, buf, sec_sz);
+    memcpy(buf + sub_off, patch, patch_len);
+
+    if (flash_erase_sector_256k(sec_base) != 0)
+        return -2;
+
+    uint32_t npages = sec_sz >> 8;
+    for (uint32_t pg = 0u; pg < npages; pg++) {
+        const uint8_t *p = buf + (pg << 8);
+        if (sc_page_has_non_ff(p)) {
+            if (flash_program_page(sec_base + (pg << 8), p, 256u) != 0)
+                return -3;
+        }
+    }
+
+    uint8_t rb[64];
+    uint32_t pos = 0u;
+    while (pos < patch_len) {
+        uint32_t chunk = patch_len - pos;
+        if (chunk > (uint32_t)sizeof(rb))
+            chunk = (uint32_t)sizeof(rb);
+        spi_flash_read(sec_base + sub_off + pos, rb, chunk);
+        if (memcmp(rb, patch + pos, chunk) != 0)
+            return -5;
+        pos += chunk;
+    }
+    g_sc_valid = 0u;
+    g_sc_dirty = 0u;
+    return 0;
+}
+
+typedef struct __attribute__((packed)) {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t length;
+    uint32_t crc32;
+} pbcg_hdr_t;
+
 int spi_flash_ptcf_read_raw(uint8_t *dst, uint32_t len)
 {
     if (!dst || len == 0u || len > SPI_FLASH_PTCF_MAX_BYTES)
         return -1;
-    spi_flash_read(G2_PTCF_FLASH_OFFSET, dst, len);
+    spi_flash_read(ptcf_flash_offset(), dst, len);
     return 0;
 }
 
@@ -484,16 +562,20 @@ int spi_flash_ptcf_write_sync(const uint8_t *data, uint32_t len)
 {
     if (!data || len == 0u || len > SPI_FLASH_PTCF_MAX_BYTES)
         return -1;
+    uint32_t ptcf_off = ptcf_flash_offset();
+    if (!BOARD_IS_G2())
+        return sector_program_rmw(ptcf_off, flash_sector_size(), 0u, data, len);
+
     if (!g_flash_woken)
         (void)spi_flash_wakeup();
     if (flash_clear_bp() != 0)
         return -6;
-    if (flash_erase_sector_256k(G2_PTCF_FLASH_OFFSET) != 0)
+    if (flash_erase_sector_256k(ptcf_off) != 0)
         return -2;
 
     uint32_t done = 0u;
     while (done < len) {
-        uint32_t cur = G2_PTCF_FLASH_OFFSET + done;
+        uint32_t cur = ptcf_off + done;
         uint32_t page_rem = 256u - (cur & 0xFFu);
         uint32_t chunk = len - done;
         if (chunk > page_rem)
@@ -509,10 +591,50 @@ int spi_flash_ptcf_write_sync(const uint8_t *data, uint32_t len)
         uint32_t chunk = len - pos;
         if (chunk > (uint32_t)sizeof(rb))
             chunk = (uint32_t)sizeof(rb);
-        spi_flash_read(G2_PTCF_FLASH_OFFSET + pos, rb, chunk);
+        spi_flash_read(ptcf_off + pos, rb, chunk);
         if (memcmp(rb, data + pos, chunk) != 0)
             return -5;
         pos += chunk;
     }
     return 0;
+}
+
+int spi_flash_bootcfg_read(char *dst, uint32_t cap, uint32_t *out_len)
+{
+    if (!dst || cap == 0u)
+        return -1;
+    uint32_t cfg_off = ptcf_flash_offset() + SPI_FLASH_BOOTCFG_OFFSET_IN_SEC;
+    pbcg_hdr_t hdr;
+    spi_flash_read(cfg_off, (uint8_t *)&hdr, (uint32_t)sizeof(hdr));
+    if (hdr.magic != SPI_FLASH_BOOTCFG_MAGIC ||
+        hdr.version != SPI_FLASH_BOOTCFG_VERSION ||
+        hdr.length == 0u ||
+        hdr.length > SPI_FLASH_BOOTCFG_MAX_TEXT ||
+        hdr.length >= cap) {
+        return -2;
+    }
+    spi_flash_read(cfg_off + (uint32_t)sizeof(hdr), (uint8_t *)dst, hdr.length);
+    if (pb_crc32(dst, hdr.length) != hdr.crc32)
+        return -3;
+    dst[hdr.length] = '\0';
+    if (out_len)
+        *out_len = hdr.length;
+    return 0;
+}
+
+int spi_flash_bootcfg_write(const char *text, uint32_t len)
+{
+    if (!text || len == 0u || len > SPI_FLASH_BOOTCFG_MAX_TEXT)
+        return -1;
+    uint8_t blk[sizeof(pbcg_hdr_t) + SPI_FLASH_BOOTCFG_MAX_TEXT];
+    pbcg_hdr_t hdr;
+    hdr.magic   = SPI_FLASH_BOOTCFG_MAGIC;
+    hdr.version = SPI_FLASH_BOOTCFG_VERSION;
+    hdr.length  = len;
+    hdr.crc32   = pb_crc32(text, len);
+    memcpy(blk, &hdr, sizeof(hdr));
+    memcpy(blk + sizeof(hdr), text, len);
+    return sector_program_rmw(ptcf_flash_offset(), flash_sector_size(),
+                              SPI_FLASH_BOOTCFG_OFFSET_IN_SEC,
+                              blk, (uint32_t)sizeof(hdr) + len);
 }

@@ -323,6 +323,28 @@ static void eth_phy_init(void)
 static void eth_sync_speed(uint16_t *out_mbps)
 {
     uint32_t ctrl = REG_ETH_CTRL;
+    if (!BOARD_IS_G2()) {
+        ctrl &= ~ETH_CTRL_GMII;
+        REG_ETH_CTRL = ctrl;
+        if (out_mbps) {
+            uint16_t id = mdio_read(g_phy_addr, 2u);
+            if (id == 0x0022u) {
+                uint16_t phyctrl = mdio_read(g_phy_addr, 31u);
+                uint16_t opmode = (uint16_t)((phyctrl >> 2) & 7u);
+                if (opmode == 1u || opmode == 5u)
+                    *out_mbps = 10u;
+                else if (opmode == 2u || opmode == 6u)
+                    *out_mbps = 100u;
+                else {
+                    uint16_t anlpar = mdio_read(g_phy_addr, 5u);
+                    *out_mbps = (anlpar != 0xFFFFu && (anlpar & 0x0180u)) ? 100u : 10u;
+                }
+            } else {
+                *out_mbps = 100u;
+            }
+        }
+        return;
+    }
     if (mdio_read(g_phy_addr, 2u) == 0x0141u) {
         uint16_t ssr = mdio_read(g_phy_addr, 17u);
         uint16_t spd = (uint16_t)((ssr >> 14) & 3u);
@@ -659,7 +681,14 @@ static void handle_ctrl_udp(uint32_t src_ip, uint16_t src_port, const uint8_t *s
     }
 
     case NET_CTRL_CMD_FLASH_READ: {
-        if (arg1 == 0u || arg1 > 512u || arg0 > 0x01000000u || arg1 > (0x01000000u - arg0)) {
+#ifdef PANOBOOT_HOST_TEST
+        uint32_t flash_lim = g_host_flash_sz ? (uint32_t)g_host_flash_sz : 0x01000000u;
+#else
+        uint32_t flash_lim = spi_flash_detect_bytes(rdid);
+        if (flash_lim == 0u)
+            flash_lim = BOARD_IS_G2() ? 0x01000000u : 0x00100000u;
+#endif
+        if (arg1 == 0u || arg1 > 512u || arg0 > flash_lim || arg1 > (flash_lim - arg0)) {
             send_ctrl_reply(src_ip, src_port, src_mac, cmd, CTRL_ERR_ARG, seq, arg0, arg1, NULL, 0u);
             break;
         }
@@ -980,7 +1009,7 @@ void net_boot_init(const uint8_t mac[6], const panoboot_cfg_t *cfg, int wait_lin
 
 #ifndef PANOBOOT_HOST_TEST
     REG_ETH_CTRL = ETH_CTRL_SOFT_RST;
-    REG_ETH_CTRL = ETH_CTRL_RX_EN | ETH_CTRL_TX_EN | ETH_CTRL_GMII;
+    REG_ETH_CTRL = ETH_CTRL_RX_EN | ETH_CTRL_TX_EN | (BOARD_IS_G2() ? ETH_CTRL_GMII : 0u);
     eth_phy_init();
     if (wait_link_ms > 0) {
         uint32_t t0 = net_boot_now_ms();

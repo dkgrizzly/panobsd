@@ -83,6 +83,13 @@ extern  void pmap_bootstrap __P((vm_offset_t, vm_offset_t));
 
 struct panobsd_bootinfo bootinfo;
 int bootinfo_valid = 0;
+u_int32_t panobsd_msgbuf_phys   = PANOBSD_MSGBUF_ADDR;
+u_int32_t panobsd_warmboot_phys = PANOBSD_WARMBOOT_ADDR;
+
+extern int cpuspeed;
+extern int desiredvnodes;
+extern int maxfiles;
+extern int nmbclusters;
 
 #ifndef BUFPAGES
 #define BUFPAGES 0
@@ -131,7 +138,9 @@ mach_init(unsigned bootinfo_phys, unsigned magic)
     extern char _end[];
     vm_offset_t v;
     vm_offset_t max_phys_end;
+    vm_offset_t panoboot_load;
     struct panobsd_bootinfo *bi;
+    int is_g1 = PANO_IS_G1();
     int i;
 
     consinit();
@@ -144,8 +153,22 @@ mach_init(unsigned bootinfo_phys, unsigned magic)
         bootinfo_valid = 1;
     } else {
         bzero(&bootinfo, sizeof(bootinfo));
+        bootinfo.sys_id   = PANO_SYS_ID;
         bootinfo.mem_base = DRAM_PHYS_BASE;
-        bootinfo.mem_size = DRAM_PHYS_SIZE;
+        bootinfo.mem_size = is_g1 ? 0x02000000u : DRAM_PHYS_SIZE;
+    }
+
+    if (bootinfo.sys_id == PANO_SYS_ID_G1)
+        is_g1 = 1;
+
+    cpuspeed = is_g1 ? 25 : 50;
+
+    if (bootinfo_valid) {
+        panobsd_msgbuf_phys   = bootinfo_phys + 0x1000u;
+        panobsd_warmboot_phys = bootinfo_phys + 0x2000u;
+    } else {
+        panobsd_msgbuf_phys   = is_g1 ? 0x41FF1000u : PANOBSD_MSGBUF_ADDR;
+        panobsd_warmboot_phys = is_g1 ? 0x41FF2000u : PANOBSD_WARMBOOT_ADDR;
     }
 
     if (bootinfo_valid && bootargs_uses_non_md_root(bootinfo.bootargs)) {
@@ -153,11 +176,16 @@ mach_init(unsigned bootinfo_phys, unsigned magic)
         bootinfo.ramdisk_size = 0;
     }
 
-    max_phys_end = PANOBOOT_LOAD_ADDR;
+    panoboot_load = is_g1 ? 0x41E00000u : PANOBOOT_LOAD_ADDR;
+    max_phys_end = panoboot_load;
     if (bootinfo.ramdisk_phys >= DRAM_PHYS_BASE &&
         bootinfo.ramdisk_size > 0 &&
         bootinfo.ramdisk_phys < max_phys_end) {
         max_phys_end = bootinfo.ramdisk_phys;
+    }
+    if (bootinfo.fb_phys >= DRAM_PHYS_BASE &&
+        bootinfo.fb_phys < max_phys_end) {
+        max_phys_end = bootinfo.fb_phys;
     }
     if (bootinfo.mem_base == DRAM_PHYS_BASE && bootinfo.mem_size > 0) {
         vm_offset_t mem_top = bootinfo.mem_base + bootinfo.mem_size;
@@ -167,23 +195,34 @@ mach_init(unsigned bootinfo_phys, unsigned magic)
 
     max_phys_end = riscv_trunc_page(max_phys_end);
 
-    msgbufp = (struct msgbuf *)PHYS_TO_KSEG1(PANOBSD_MSGBUF_ADDR);
+    msgbufp = (struct msgbuf *)PHYS_TO_KSEG1(panobsd_msgbuf_phys);
     bzero((caddr_t)msgbufp, sizeof(struct msgbuf));
     msgbufp->msg_magic = MSG_MAGIC;
     msgbufmapped = 1;
     {
         volatile struct panobsd_warmboot *wb =
-            (volatile struct panobsd_warmboot *)PHYS_TO_KSEG1(PANOBSD_WARMBOOT_ADDR);
+            (volatile struct panobsd_warmboot *)PHYS_TO_KSEG1(panobsd_warmboot_phys);
         wb->magic = 0;
         wb->flags = 0;
         wb->howto = 0;
         wb->uptime_sec = 0;
-        wb->msgbuf_phys = PANOBSD_MSGBUF_ADDR;
+        wb->msgbuf_phys = panobsd_msgbuf_phys;
         wb->panic_msg[0] = '\0';
     }
 
     physmem = btoc(max_phys_end - DRAM_PHYS_BASE);
     maxmem = physmem;
+
+    /* Dynamically scale kernel buffers and limits for 32 MB G1 hardware */
+    if (bootinfo.mem_size <= 0x02000000u) {
+        maxproc       = 128;
+        desiredvnodes = 200;
+        maxfiles      = 256;
+        ncallout      = 144;
+        nbuf          = 128;
+        bufpages      = 128;
+        nmbclusters   = 128;
+    }
 
     /* Start table allocation immediately after kernel _end in KSEG0 */
     v = riscv_round_page((vm_offset_t)_end);
@@ -256,7 +295,8 @@ cpu_startup(void)
     vm_size_t size;
 
     printf("%s", version);
-    printf("cpu: %s at 50 MHz\n", cpu_model);
+    printf("cpu: %s at %d MHz (%s)\n", cpu_model, cpuspeed,
+        PANO_IS_G1() ? "Panologic G1" : "Panologic G2B");
     printf("real mem = %d kbytes\n", ctob(physmem) >> 10);
 
     size = MAXBSIZE * nbuf;
@@ -281,10 +321,10 @@ cpu_startup(void)
 
     phys_map = kmem_suballoc(kernel_map, &minaddr, &maxaddr, VM_PHYS_SIZE, TRUE);
 
-    mclrefcnt = (char *)malloc(NMBCLUSTERS + CLBYTES / MCLBYTES, M_MBUF, M_NOWAIT);
-    bzero(mclrefcnt, NMBCLUSTERS + CLBYTES / MCLBYTES);
+    mclrefcnt = (char *)malloc(nmbclusters + CLBYTES / MCLBYTES, M_MBUF, M_NOWAIT);
+    bzero(mclrefcnt, nmbclusters + CLBYTES / MCLBYTES);
     mb_map = kmem_suballoc(kernel_map, (vm_offset_t *)&mbutl, &maxaddr,
-        VM_MBUF_SIZE, FALSE);
+        (vm_size_t)nmbclusters * MCLBYTES, FALSE);
 
     callfree = callout;
     for (i = 1; i < (unsigned)ncallout; i++)
@@ -423,13 +463,13 @@ boot(int howto)
         }
         {
             volatile struct panobsd_warmboot *wb =
-                (volatile struct panobsd_warmboot *)PHYS_TO_KSEG1(PANOBSD_WARMBOOT_ADDR);
+                (volatile struct panobsd_warmboot *)PHYS_TO_KSEG1(panobsd_warmboot_phys);
             int idx;
 
             wb->flags = panicstr ? PANOBSD_WARM_F_PANIC : PANOBSD_WARM_F_REBOOT;
             wb->howto = (u_int32_t)howto;
             wb->uptime_sec = (u_int32_t)mono_time.tv_sec;
-            wb->msgbuf_phys = PANOBSD_MSGBUF_ADDR;
+            wb->msgbuf_phys = panobsd_msgbuf_phys;
             if (panicstr) {
                 for (idx = 0; idx < (int)sizeof(wb->panic_msg) - 1 && panicstr[idx] != '\0'; idx++)
                     wb->panic_msg[idx] = panicstr[idx];

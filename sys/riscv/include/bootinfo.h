@@ -74,6 +74,8 @@ struct panobsd_warmboot {
 #ifdef KERNEL
 extern struct panobsd_bootinfo bootinfo;
 extern int bootinfo_valid;
+extern u_int32_t panobsd_msgbuf_phys;
+extern u_int32_t panobsd_warmboot_phys;
 #endif
 
 #endif /* _RISCV_BOOTINFO_H_ */

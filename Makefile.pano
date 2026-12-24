@@ -3,9 +3,11 @@
 
 SHELL := /bin/bash
 
+G1_PART        ?= xc3s1600e-5-fg320
 G2_PART        ?= xc6slx150-2-fgg484
 ISE_SETTINGS   ?= /opt/Xilinx/14.7/ISE_DS/settings64.sh
 XC3SPROG       ?= $(shell command -v xc3sprog || echo xc3sprog)
+OPENFPGALOADER ?= $(shell command -v openFPGALoader || echo openFPGALoader)
 
 YOSYS          ?= yosys
 IVERILOG       ?= iverilog
@@ -105,6 +107,10 @@ G2_VID_SRCS    := \
 	rtl/boards/g2/g2_video_clkgen.v \
 	rtl/boards/g2/g2_audio_clkgen.v
 
+LPDDR_SRCS     := \
+	rtl/mem/lpddr_phy_s3e.v \
+	rtl/mem/lpddr_ctrl.v
+
 DDR2_SRCS      := \
 	rtl/mem/ddr2_phy_s6.v \
 	rtl/mem/ddr2_ctrl.v
@@ -117,20 +123,22 @@ PV_GIT_REV     := $(shell git rev-parse --short=8 HEAD 2>/dev/null || echo 00000
 PV_GIT_DIRTY   := $(shell git status --porcelain 2>/dev/null | grep -q . && echo 1 || echo 0)
 
 .PHONY: help check-tools check-licenses check-privacy rv32-check bmake \
-        boot-rom panoboot mkspifs ufstool kernel-strip usb-root usb-root-full userland-full test-panoboot-host test-nfs-boot-host test-m2-verilator \
+        boot-rom panoboot panoboot-g1 mkspifs ufstool kernel-strip usb-root usb-root-full userland-full test-panoboot-host test-nfs-boot-host test-m2-verilator \
         test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-m5-verilator test-m6-verilator test-m7-verilator x11 test-m8-host \
-        test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 test-m7-audio \
-        test-m1-mmu test-m1-verilator test-panoflash soc-g2-synth soc-g2-bit \
-        gateware-g2 soc-g2-prog clean
+        test-smoke-g2 smoke-g2-sim test-caches test-periph test-ddr2 test-lpddr test-m7-audio \
+        test-g1-boot-verilator test-g1-kernel-verilator \
+        test-m1-mmu test-m1-verilator test-panoflash soc-g1-synth soc-g1-bit gateware-g1 soc-g1-prog \
+        soc-g2-synth soc-g2-bit gateware-g2 soc-g2-prog clean
 
 help:
-	@echo "PanoBSD Hardware & Firmware Targets (Panologic G2 Rev B):"
+	@echo "PanoBSD Hardware & Firmware Targets (Panologic G1 & G2 Rev B):"
 	@echo "  make -f Makefile.pano check-tools    - Verify Yosys, ISE 14.7, Icarus, Verilator & RV32 GCC"
 	@echo "  make -f Makefile.pano check-licenses - Verify GPL-3.0-or-later SPDX on PanoBSD rtl/boot/sim/tools"
 	@echo "  make -f Makefile.pano check-privacy  - Verify zero private LAN IPs or real hardware MACs"
 	@echo "  make -f Makefile.pano rv32-check     - Verify RV32IMAC_Zba_Zbb_Zbs compiler build"
-	@echo "  make -f Makefile.pano boot-rom       - Build <=8 KB stage-1 Boot ROM (build/boot.bin & boot.hex)"
-	@echo "  make -f Makefile.pano panoboot       - Build stage-2 panoboot (build/panoboot.bin & panoboot.ptfw)"
+	@echo "  make -f Makefile.pano boot-rom       - Build <=4 KB stage-1 Boot ROM (build/boot.bin & boot.hex)"
+	@echo "  make -f Makefile.pano panoboot       - Build G2B stage-2 panoboot (build/panoboot.bin & panoboot.ptfw)"
+	@echo "  make -f Makefile.pano panoboot-g1    - Build G1 stage-2 panoboot (build/panoboot_g1.bin & panoboot_g1.ptfw)"
 	@echo "  make -f Makefile.pano mkspifs        - Build host LittleFS /boot/ image builder (build/mkspifs)"
 	@echo "  make -f Makefile.pano userland-full  - Build all available BSD userland binaries (build/rootfs_full)"
 	@echo "  make -f Makefile.pano x11            - Build RV32 X11R6 server, libs & clients into rootfs_full"
@@ -142,10 +150,15 @@ help:
 	@echo "  make -f Makefile.pano test-caches    - Run I-Cache / D-Cache / AHB Icarus testbench"
 	@echo "  make -f Makefile.pano test-periph    - Run Timer / UART / GPIO / SPI Master Icarus testbench"
 	@echo "  make -f Makefile.pano test-ddr2      - Run G2 Dual-Bank DDR2 JEDEC Icarus testbench"
+	@echo "  make -f Makefile.pano test-lpddr     - Run G1 Mobile LPDDR JEDEC Icarus testbench"
+	@echo "  make -f Makefile.pano test-g1-boot-verilator   - Run G1 two-stage boot Verilator test"
+	@echo "  make -f Makefile.pano test-g1-kernel-verilator - Run G1 unified kernel + ISP1760 USB Verilator test"
 	@echo "  make -f Makefile.pano test-m7-audio  - Run M7 Audio I2S + DMA Icarus unit testbench"
 	@echo "  make -f Makefile.pano test-m1-mmu    - Run Hazard3 TLB MMU Icarus unit testbench"
 	@echo "  make -f Makefile.pano test-m1-verilator - Run M1 Verilator full-SoC MMU/A/B verification"
 	@echo "  make -f Makefile.pano test-panoflash - Run panoflash.py unit tests"
+	@echo "  make -f Makefile.pano gateware-g1    - Build G1 XC3S1600E bitstream & build/gateware_g1.bin (<=768 KB)"
+	@echo "  make -f Makefile.pano soc-g1-prog    - Program G1 over JTAG via openFPGALoader"
 	@echo "  make -f Makefile.pano gateware-g2    - Build G2B XC6SLX150 bitstream & build/gateware_g2.bin"
 	@echo "  make -f Makefile.pano soc-g2-prog    - Program G2B over JTAG via xc3sprog"
 	@echo "  make -f Makefile.pano clean          - Remove build/ and obj_dir/"
@@ -216,6 +229,11 @@ test-ddr2: $(BUILD_DIR)
 	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_ddr2_ctrl.vvp \
 		$(DDR2_SRCS) sim/models/ddr2_model.v sim/tb/tb_ddr2_ctrl.v
 	$(VVP) $(BUILD_DIR)/tb_ddr2_ctrl.vvp
+
+test-lpddr: $(BUILD_DIR)
+	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_lpddr_ctrl.vvp \
+		$(LPDDR_SRCS) sim/models/lpddr_model.v sim/tb/tb_lpddr_ctrl.v
+	$(VVP) $(BUILD_DIR)/tb_lpddr_ctrl.vvp
 
 test-m7-audio: $(BUILD_DIR) rtl/audio/audio_i2s_dma.v rtl/vga/dp_bram_1024x32_cdc.v sim/tb/tb_audio_i2s_dma.v
 	$(IVERILOG) -g2012 -DSIMULATION -Wall -o $(BUILD_DIR)/tb_audio_i2s_dma.vvp \
@@ -292,6 +310,22 @@ $(BUILD_DIR)/panoboot.ptfw: $(BUILD_DIR) boot/panoboot/panoboot.ld boot/panoboot
 		--load-addr 0x40000000 --entry-addr 0x40000000 --g2 --max-slot 0x40000
 
 panoboot: $(BUILD_DIR)/panoboot.ptfw
+
+PANOBOOT_G1_SRCS := $(filter-out boot/third_party/littlefs/%,$(PANOBOOT_SRCS)) boot/panoboot/usb_isp1760_boot.c
+
+$(BUILD_DIR)/panoboot_g1.ptfw: $(BUILD_DIR) boot/panoboot/panoboot_g1.ld boot/panoboot/start.S $(PANOBOOT_G1_SRCS) $(PANOBOOT_HDRS) tools/pack_fw.py
+	$(RV_GCC) $(RV_ARCH) -Os -Wall -Werror -ffreestanding -nostdlib \
+		-DPANOBOOT_G1 -DLFS_CONFIG=lfs_config.h -Iboot/panoboot -Iboot/rom \
+		-Wl,-T,boot/panoboot/panoboot_g1.ld \
+		boot/panoboot/start.S $(PANOBOOT_G1_SRCS) -lgcc -o $(BUILD_DIR)/panoboot_g1.elf
+	$(RV_OBJCOPY) -O binary $(BUILD_DIR)/panoboot_g1.elf $(BUILD_DIR)/panoboot_g1.bin
+	$(RV_SIZE) $(BUILD_DIR)/panoboot_g1.elf
+	$(PYTHON) tools/pack_fw.py $(BUILD_DIR)/panoboot_g1.bin -o $(BUILD_DIR)/panoboot_g1.ptfw \
+		--load-addr 0x40000000 --entry-addr 0x40000000 --max-slot 0x30000
+	@test $$(stat -c%s $(BUILD_DIR)/panoboot_g1.ptfw) -le 196608 || \
+		(echo "ERROR: panoboot_g1.ptfw exceeds 196608 bytes" && exit 1)
+
+panoboot-g1: $(BUILD_DIR)/panoboot_g1.ptfw
 
 $(BUILD_DIR)/mkspifs: $(BUILD_DIR) tools/mkspifs.c boot/third_party/littlefs/lfs.c boot/third_party/littlefs/lfs_util.c
 	gcc -O2 -Wall -Wextra -Werror tools/mkspifs.c \
@@ -376,7 +410,7 @@ test-nfs-boot-host: $(BUILD_DIR) sim/test_nfs_boot_host.c sys/riscv/riscv/nfs_bo
 
 .PHONY: kernel-config kernel userland ramdisk test-m3-kernel-verilator test-m3-shell-verilator test-m4-verilator test-rcorder-host test-nfs-boot-host
 kernel-config: $(BUILD_DIR)
-	$(PYTHON) tools/kconfig.py sys/riscv/conf/PANOG2B $(BUILD_DIR)/kernel
+	$(PYTHON) tools/kconfig.py sys/riscv/conf/PANO $(BUILD_DIR)/kernel
 
 kernel: kernel-config
 	$(MAKE) -f sys/riscv/conf/kernel.mk TOPDIR=$(CURDIR) KBUILD=$(CURDIR)/$(BUILD_DIR)/kernel RVPREFIX=$(RV_PREFIX)
@@ -610,6 +644,107 @@ test-m3-kernel-verilator: boot-rom $(BUILD_DIR)/flash_m3_smoke.hex sim/verilator
 		sim/models/ddr2_model.v sim/models/m25p80_model.v \
 		sim/verilator/tb_soc_m3_kernel.cpp
 	./obj_dir/m3_kernel/Vsoc_g2_sim_top
+
+$(BUILD_DIR)/test_g1_boot_kernel.elf: $(BUILD_DIR) boot/test_m2_kernel/test_m2.ld boot/test_m2_kernel/test_m2_start.S boot/test_m2_kernel/test_m2_kernel.c boot/panoboot/panoboot.h
+	$(RV_GCC) $(RV_ARCH) -Os -Wall -Werror -ffreestanding -nostdlib \
+		-DPANOBOOT_G1 -Iboot/panoboot -Wl,-T,boot/test_m2_kernel/test_m2.ld \
+		boot/test_m2_kernel/test_m2_start.S boot/test_m2_kernel/test_m2_kernel.c \
+		-lgcc -o $(BUILD_DIR)/test_g1_boot_kernel.elf
+	$(RV_SIZE) $(BUILD_DIR)/test_g1_boot_kernel.elf
+
+$(BUILD_DIR)/g1_boot_usb.img: $(BUILD_DIR) $(BUILD_DIR)/ufstool $(BUILD_DIR)/test_g1_boot_kernel.elf
+	@rm -rf $(BUILD_DIR)/g1_boot_usb_dir $@
+	@mkdir -p $(BUILD_DIR)/g1_boot_usb_dir
+	cp $(BUILD_DIR)/test_g1_boot_kernel.elf $(BUILD_DIR)/g1_boot_usb_dir/vmunix
+	$(BUILD_DIR)/ufstool --new --size=512 $(BUILD_DIR)/g1_boot_part.fs $(BUILD_DIR)/g1_boot_usb_dir
+	$(PYTHON) -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); s=len(p)//512; mbr=bytearray(2048*512); mbr[446:462]=struct.pack("<B3sB3sII",0x80,b"\x01\x01\x00",0xB7,b"\xfe\xff\xff",2048,s); mbr[510:512]=b"\x55\xAA"; open(sys.argv[2],"wb").write(mbr+p)' $(BUILD_DIR)/g1_boot_part.fs $@
+
+$(BUILD_DIR)/flash_g1_boot_sim.hex: $(BUILD_DIR)/panoboot_g1.ptfw tools/pack_fw.py
+	@printf "timeout=0\nautoboot=1\nboot_source=usb\nusb_kernel=/vmunix\nusb_ramdisk=none\nbootargs=console=uart0 root=sd0a\n" > $(BUILD_DIR)/g1_boot_sim.cfg
+	$(PYTHON) tools/pack_fw.py $(BUILD_DIR)/panoboot_g1.bin -o $(BUILD_DIR)/panoboot_g1_boot_sim.ptfw \
+		--load-addr 0x40000000 --entry-addr 0x40000000 --max-slot 0x30000 \
+		--flash-hex $(BUILD_DIR)/flash_g1_boot_sim.hex --pbcg-cfg $(BUILD_DIR)/g1_boot_sim.cfg
+
+test-g1-boot-verilator: boot-rom $(BUILD_DIR)/g1_boot_usb.img $(BUILD_DIR)/flash_g1_boot_sim.hex sim/verilator/soc_g1_sim_top.v sim/verilator/isp1760_sim_model.hpp sim/verilator/tb_soc_g1_boot.cpp
+	@mkdir -p obj_dir/g1_boot
+	$(VERILATOR) --cc --exe --build -j 4 -CFLAGS "-O2" -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/boot.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_g1_boot_sim.hex"' \
+		$(HAZARD3_INC) --top-module soc_g1_sim_top -Mdir obj_dir/g1_boot \
+		sim/verilator/soc_g1_sim_top.v $(SOC_SRCS) $(LPDDR_SRCS) \
+		sim/models/lpddr_model.v sim/models/m25p80_model.v \
+		sim/verilator/tb_soc_g1_boot.cpp
+	./obj_dir/g1_boot/Vsoc_g1_sim_top
+
+$(BUILD_DIR)/g1_sim_usb.img: kernel $(BUILD_DIR)/ufstool $(BUILD_DIR)/ramdisk.fs
+	$(RV_PREFIX)strip -s -o $(BUILD_DIR)/vmunix.strip $(BUILD_DIR)/vmunix.elf
+	@rm -rf $(BUILD_DIR)/rootfs_g1_sim $@
+	@cp -a $(BUILD_DIR)/rootfs $(BUILD_DIR)/rootfs_g1_sim
+	cp $(BUILD_DIR)/vmunix.strip $(BUILD_DIR)/rootfs_g1_sim/vmunix
+	@cp userland/ramdisk.manifest $(BUILD_DIR)/g1_sim_usb.manifest
+	@printf "\nfile /vmunix\nmode 0755\n" >> $(BUILD_DIR)/g1_sim_usb.manifest
+	rm -f $(BUILD_DIR)/g1_sim_part.fs
+	$(BUILD_DIR)/ufstool --new --size=5120 --manifest=$(BUILD_DIR)/g1_sim_usb.manifest $(BUILD_DIR)/g1_sim_part.fs $(BUILD_DIR)/rootfs_g1_sim
+	$(BUILD_DIR)/ufstool --check $(BUILD_DIR)/g1_sim_part.fs
+	$(PYTHON) -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); s=len(p)//512; mbr=bytearray(2048*512); mbr[446:462]=struct.pack("<B3sB3sII",0x80,b"\x01\x01\x00",0xB7,b"\xfe\xff\xff",2048,s); mbr[510:512]=b"\x55\xAA"; open(sys.argv[2],"wb").write(mbr+p)' $(BUILD_DIR)/g1_sim_part.fs $@
+
+$(BUILD_DIR)/flash_g1_kernel_sim.hex: $(BUILD_DIR)/panoboot_g1.ptfw tools/pack_fw.py
+	@printf "timeout=0\nautoboot=1\nboot_source=usb\nusb_kernel=/vmunix\nusb_ramdisk=none\nbootargs=console=fb0 root=sd0a\nnet_mode=static\nip=192.0.2.20\n" > $(BUILD_DIR)/g1_kernel_sim.cfg
+	$(PYTHON) tools/pack_fw.py $(BUILD_DIR)/panoboot_g1.bin -o $(BUILD_DIR)/panoboot_g1_kernel_sim.ptfw \
+		--load-addr 0x40000000 --entry-addr 0x40000000 --max-slot 0x30000 \
+		--flash-hex $(BUILD_DIR)/flash_g1_kernel_sim.hex --pbcg-cfg $(BUILD_DIR)/g1_kernel_sim.cfg
+
+test-g1-kernel-verilator: boot-rom $(BUILD_DIR)/g1_sim_usb.img $(BUILD_DIR)/flash_g1_kernel_sim.hex sim/verilator/soc_g1_sim_top.v sim/verilator/isp1760_sim_model.hpp sim/verilator/tb_soc_g1_kernel_usb.cpp
+	@mkdir -p obj_dir/g1_kernel_usb
+	$(VERILATOR) --cc --exe --build -j 4 -CFLAGS "-O2" -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-UNDRIVEN \
+		-Wno-PINCONNECTEMPTY -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-BLKSEQ -Wno-TIMESCALEMOD \
+		-Wno-SYNCASYNCNET -Wno-SELRANGE -Wno-SIDEEFFECT \
+		-DSIMULATION -DHAZARD3_NO_ASSERTIONS \
+		-GBOOT_INIT_HEX='"$(BUILD_DIR)/boot.hex"' \
+		-GFLASH_INIT_HEX='"$(BUILD_DIR)/flash_g1_kernel_sim.hex"' \
+		$(HAZARD3_INC) --top-module soc_g1_sim_top -Mdir obj_dir/g1_kernel_usb \
+		sim/verilator/soc_g1_sim_top.v $(SOC_SRCS) $(LPDDR_SRCS) \
+		sim/models/lpddr_model.v sim/models/m25p80_model.v \
+		sim/verilator/tb_soc_g1_kernel_usb.cpp
+	./obj_dir/g1_kernel_usb/Vsoc_g1_sim_top
+
+soc-g1-synth: boot-rom
+	$(YOSYS) -q -l $(BUILD_DIR)/g1_synth.log -p "\
+		verilog_defines -DTARGET_XC3S -DHAZARD3_NO_ASSERTIONS -DHAZARD3_REGFILE_RAM_STYLE_DISTRIBUTED \
+		  -DGW_VER_MAJOR=8'd$(PV_VER_MAJOR) -DGW_VER_MINOR=8'd$(PV_VER_MINOR) \
+		  -DGW_VER_PATCH=8'd$(PV_VER_PATCH) -DGW_VER_FLAGS=8'd$(PV_GIT_DIRTY) \
+		  -DGW_GIT_REV=32'h$(PV_GIT_REV); \
+		read_verilog $(HAZARD3_INC) $(SOC_SRCS) $(LPDDR_SRCS) rtl/top/clock_reset_gen.v rtl/top/panovnc_top.v; \
+		synth_xilinx -family xc3se -ise -flatten -nowidelut -top panovnc_top; \
+		delete t:\$$scopeinfo; \
+		stat; \
+		setundef -zero t:RAMB16*; \
+		write_edif -pvector ang $(BUILD_DIR)/panovnc_top.edif"
+	$(PYTHON) tools/fix_xilinx_edif.py $(BUILD_DIR)/panovnc_top.edif
+	@grep -E "Number of cells:|LUT|RAMB16|DCM_SP" $(BUILD_DIR)/g1_synth.log || true
+
+soc-g1-bit: soc-g1-synth
+	set -e; source "$(ISE_SETTINGS)" >/dev/null 2>&1; \
+	cd $(BUILD_DIR) && \
+	ngdbuild -aul -p $(G1_PART) -uc ../constraints/pano_g1.ucf panovnc_top.edif panovnc_top.ngd && \
+	map -p $(G1_PART) -cm area -pr b -c 100 -w -o panovnc_top_map.ncd panovnc_top.ngd panovnc_top.pcf && \
+	par -w -ol high panovnc_top_map.ncd panovnc_top.ncd panovnc_top.pcf && \
+	trce -v 3 -s 5 -n 3 -fastpaths panovnc_top.ncd panovnc_top.pcf -o panovnc_top.twr && \
+	bitgen -w -g Binary:Yes -g StartupClk:Cclk -g Compress panovnc_top.ncd panovnc_top.bit panovnc_top.pcf && \
+	$(PYTHON) ../tools/bit2bin.py panovnc_top.bit -o gateware_g1.bin && \
+	bitgen -w -g StartupClk:JtagClk panovnc_top.ncd panovnc_top_jtag.bit panovnc_top.pcf
+	@test $$(stat -c%s $(BUILD_DIR)/gateware_g1.bin) -le 786432 || \
+		(echo "ERROR: gateware_g1.bin exceeds 786432 bytes" && exit 1)
+	@ls -lh $(BUILD_DIR)/panovnc_top.bit $(BUILD_DIR)/gateware_g1.bin $(BUILD_DIR)/panovnc_top_jtag.bit
+	@grep -E "Timing errors:|0 errors" $(BUILD_DIR)/panovnc_top.twr | head -n 5 || true
+
+gateware-g1: soc-g1-bit
+
+soc-g1-prog:
+	$(OPENFPGALOADER) -b pano_g1 $(BUILD_DIR)/panovnc_top_jtag.bit
 
 soc-g2-synth: boot-rom
 	$(YOSYS) -q -l $(BUILD_DIR)/g2_synth.log -p "\

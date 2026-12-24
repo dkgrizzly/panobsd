@@ -33,6 +33,7 @@
 #include <vm/vm_pageout.h>
 
 #include <machine/machConst.h>
+#include <machine/bootinfo.h>
 #include <machine/pte.h>
 #include <machine/cpu.h>
 
@@ -77,7 +78,9 @@ extern int      max_tlbpid;
 static inline unsigned
 pa_cache_bit(vm_offset_t pa)
 {
-    if (pa >= DRAM_PHYS_BASE && pa < DRAM_PHYS_BASE + DRAM_PHYS_SIZE)
+    vm_size_t dsz = (bootinfo_valid && bootinfo.mem_size > 0)
+        ? bootinfo.mem_size : (PANO_IS_G1() ? 0x02000000u : DRAM_PHYS_SIZE);
+    if (pa >= DRAM_PHYS_BASE && pa < DRAM_PHYS_BASE + dsz)
         return PG_C;
     return 0;
 }

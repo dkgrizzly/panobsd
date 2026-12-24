@@ -317,11 +317,28 @@ void fb_console_init(void)
     REG_CUR_CTRL = 0u;
 
     REG_VID_CTRL(0) = 0u;
-    REG_VID_CLK_PROG(0) = (64u << 8) | 127u; // ~25.19 MHz for 640x480@60
-    for (uint32_t w = 0u; w < 10000u && (REG_VID_STATUS(0) & VID_STAT_CLK_PROG_BUSY); w++)
-        ;
-
-    ch7301_init_head(0x76u); // DVI0 (DVI-I)
+    uint32_t ext_clk = 0u;
+    if (BOARD_IS_G2()) {
+        REG_VID_CLK_PROG(0) = (64u << 8) | 127u; // ~25.19 MHz for 640x480@60
+        for (uint32_t w = 0u; w < 10000u && (REG_VID_STATUS(0) & VID_STAT_CLK_PROG_BUSY); w++)
+            ;
+        ch7301_init_head(0x76u); // DVI0 (DVI-I)
+        ext_clk = VID_CTRL_EXT_PIXCLK;
+    } else {
+        // Program G1 IDT ICS307M-02LF to VESA 25.175 MHz (0x325CAC) and verify lock;
+        // fall back cleanly to internal 25.000 MHz (EXT_PIXCLK=0) in simulation or if unlocked.
+        REG_IDT_WORD = IDT_WORD_VGA_640x480_25175KHZ;
+        for (uint32_t w = 0u; w < 10000u && (REG_IDT_STATUS & IDT_BUSY); w++)
+            ;
+        uint32_t t0 = REG_TIME_US_LO;
+        while ((uint32_t)(REG_TIME_US_LO - t0) < 5000u) {
+            uint32_t edges = (REG_IDT_STATUS >> 16) & 0xFFFFu;
+            if (edges >= 980u && edges <= 1080u) {
+                ext_clk = VID_CTRL_EXT_PIXCLK;
+                break;
+            }
+        }
+    }
 
     REG_VID_FB_BASE(0)  = PANOBOOT_FB_OFFSET;
     REG_VID_FB_PITCH(0) = FB_PITCH;
@@ -331,9 +348,9 @@ void fb_console_init(void)
     REG_VID_VTIM1(0)    = (492u << 16) | 490u;
     REG_VID_ORIGIN(0)   = 0u;
     REG_VID_STATUS(0)   = VID_STAT_VBLANK_IRQ | VID_STAT_DMA_OVERRUN | VID_STAT_BLIT_DONE_IRQ;
-    REG_VID_CTRL(0)     = VID_CTRL_EN | VID_CTRL_EXT_PIXCLK | VID_CTRL_FMT_PAL8;
+    REG_VID_CTRL(0)     = VID_CTRL_EN | ext_clk | VID_CTRL_FMT_PAL8;
 
-    if (REG_VID_STATUS(0) & VID_STAT_DUAL_HEAD_CAP) {
+    if (BOARD_IS_G2() && (REG_VID_STATUS(0) & VID_STAT_DUAL_HEAD_CAP)) {
         REG_VID_CTRL(1) = 0u;
         ch7301_init_head(0x75u); // DVI1 (Mini-HDMI) mirrored to Head 0
         REG_VID_FB_BASE(1)  = PANOBOOT_FB_OFFSET;
@@ -344,7 +361,7 @@ void fb_console_init(void)
         REG_VID_VTIM1(1)    = (492u << 16) | 490u;
         REG_VID_ORIGIN(1)   = 0u;
         REG_VID_STATUS(1)   = VID_STAT_VBLANK_IRQ | VID_STAT_DMA_OVERRUN;
-        REG_VID_CTRL(1)     = VID_CTRL_EN | VID_CTRL_EXT_PIXCLK |
+        REG_VID_CTRL(1)     = VID_CTRL_EN | ext_clk |
                               VID_CTRL_FMT_PAL8 | VID_CTRL_MIRROR_H0;
     }
 

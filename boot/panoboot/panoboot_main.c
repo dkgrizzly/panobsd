@@ -164,16 +164,21 @@ static void load_mac(uint8_t mac[6])
     mac[3] = 0x00u; mac[4] = 0x02u; mac[5] = 0x01u;
 }
 
-static void load_config_from_spifs(void)
+static void load_config_from_flash_or_spifs(void)
 {
     boot_cfg_defaults(&g_cfg);
-    if (!spifs_is_mounted())
-        return;
     char text[1024];
     uint32_t len = 0u;
-    if (spifs_read_file("/boot/boot.cfg", (uint8_t *)text, sizeof(text) - 1u, &len) == 0) {
-        text[len] = '\0';
-        (void)boot_cfg_parse(&g_cfg, text, len);
+    if (BOARD_IS_G2()) {
+        if (!spifs_is_mounted())
+            return;
+        if (spifs_read_file("/boot/boot.cfg", (uint8_t *)text, sizeof(text) - 1u, &len) == 0) {
+            text[len] = '\0';
+            (void)boot_cfg_parse(&g_cfg, text, len);
+        }
+    } else {
+        if (spi_flash_bootcfg_read(text, sizeof(text), &len) == 0)
+            (void)boot_cfg_parse(&g_cfg, text, len);
     }
 }
 
@@ -219,13 +224,15 @@ static void load_usb_boot_cfg_override(void)
     }
 }
 
-static int save_config_to_spifs(void)
+static int save_config_to_flash_or_spifs(void)
 {
     char text[1024];
     uint32_t len = 0u;
     if (boot_cfg_serialize(&g_cfg, text, sizeof(text), &len) != 0)
         return -1;
-    return spifs_write_file("/boot/boot.cfg", (const uint8_t *)text, len);
+    if (BOARD_IS_G2())
+        return spifs_write_file("/boot/boot.cfg", (const uint8_t *)text, len);
+    return spi_flash_bootcfg_write(text, len);
 }
 
 static void apply_static_or_dhcp_wait(uint32_t wait_ms)
@@ -290,6 +297,10 @@ static int execute_boot(const char *src_override, uint32_t tftp_srv_override, ui
         if (usb_try_mount(0) != 0)
             (void)usb_try_mount(1);
         if (!g_usb_ffs_mounted) {
+            if (!BOARD_IS_G2()) {
+                panoboot_puts("No USB drive detected; dropping to panoboot> prompt\n");
+                return -1;
+            }
             panoboot_puts("USB boot failed (no USB disk/FFSv1), falling back to spifs\n");
             use_usb = 0;
             kname = g_cfg.kernel;
@@ -297,6 +308,10 @@ static int execute_boot(const char *src_override, uint32_t tftp_srv_override, ui
             panoboot_printf("Loading kernel usb:%s\n", kname);
             int rc = ffs_ro_read_file(&g_usb_ffs, kname, stage, PANOBOOT_STAGE_MAX, &ksize);
             if (rc != 0) {
+                if (!BOARD_IS_G2()) {
+                    panoboot_printf("USB kernel error %d (%s); dropping to panoboot> prompt\n", rc, kname);
+                    return -1;
+                }
                 panoboot_printf("USB kernel error %d (%s), falling back to spifs\n", rc, kname);
                 use_usb = 0;
                 kname = g_cfg.kernel;
@@ -356,7 +371,7 @@ static int execute_boot(const char *src_override, uint32_t tftp_srv_override, ui
     bi->size             = (uint32_t)sizeof(panobsd_bootinfo_t);
     bi->sys_id           = REG_SYS_ID;
     bi->mem_base         = DRAM_CACHED_BASE;
-    bi->mem_size         = 0x08000000u;
+    bi->mem_size         = PANOBOOT_MEM_SIZE;
     bi->kernel_phys_base = el.kernel_phys_base;
     bi->kernel_phys_end  = el.kernel_phys_end;
     bi->ramdisk_phys     = rd_sz ? PANOBOOT_RAMDISK_ADDR : 0u;
@@ -574,7 +589,7 @@ void panoboot_run_cmd(const char *line_in)
     } else if (strcmp(argv[0], "format") == 0) {
         int rc = spifs_format();
         if (rc == 0)
-            rc = save_config_to_spifs();
+            rc = save_config_to_flash_or_spifs();
         panoboot_printf("format -> %d\n", rc);
     } else if (strcmp(argv[0], "set") == 0) {
         if (argc == 1) {
@@ -594,7 +609,7 @@ void panoboot_run_cmd(const char *line_in)
             panoboot_printf("set %s -> %d\n", argv[1], rc);
         }
     } else if (strcmp(argv[0], "save") == 0) {
-        panoboot_printf("save /boot/boot.cfg -> %d\n", save_config_to_spifs());
+        panoboot_printf("save config -> %d\n", save_config_to_flash_or_spifs());
     } else if (strcmp(argv[0], "net") == 0) {
         if (argc >= 2 && strcmp(argv[1], "dhcp") == 0) {
             strcpy(g_cfg.net_mode, "dhcp");
@@ -674,16 +689,34 @@ static void net_con_post_handler(void)
 
 void panoboot_main(void)
 {
-    REG_GPIO_OUT = GPIO_ETH_RST_N | GPIO_USB_RST_N | GPIO_UHUB_RST_N | LED_BLUE_BIT;
+    if (BOARD_IS_G2()) {
+        REG_GPIO_OUT = GPIO_ETH_RST_N | GPIO_USB_RST_N | GPIO_UHUB_RST_N | LED_BLUE_BIT;
+    } else {
+        // On G1, keep USB/hub in reset until usb_kbd_init() runs CFG_SEL=00 strapping,
+        // and pulse KSZ8721BL ETH_RST_N low for 10 ms before deasserting.
+        REG_GPIO_OUT = LED_BLUE_BIT;
+        uint32_t t_rst = REG_TIME_US_LO;
+        while ((uint32_t)(REG_TIME_US_LO - t_rst) < 10000u)
+            ;
+        REG_GPIO_OUT = GPIO_ETH_RST_N | LED_BLUE_BIT;
+        t_rst = REG_TIME_US_LO;
+        while ((uint32_t)(REG_TIME_US_LO - t_rst) < 10000u)
+            ;
+    }
     panoboot_puts("\nPanoBSD Stage-2 Bootloader (panoboot M2)\n");
     load_mac(g_mac);
     fb_console_init();
     g_edid_valid = (fb_console_read_edid(g_edid_raw) == 0);
 
     (void)spi_flash_wakeup();
-    int frc = spifs_mount(1);
-    panoboot_printf("SPIFS mount=%d rdid=%06x\n", frc, (unsigned)spi_flash_rdid());
-    load_config_from_spifs();
+    if (BOARD_IS_G2()) {
+        int frc = spifs_mount(1);
+        panoboot_printf("SPIFS mount=%d rdid=%06x\n", frc, (unsigned)spi_flash_rdid());
+    } else {
+        panoboot_printf("Flash rdid=%06x (%s)\n",
+                        (unsigned)spi_flash_rdid(), spi_flash_chip_name(spi_flash_rdid()));
+    }
+    load_config_from_flash_or_spifs();
 
     const volatile panobsd_warmboot_t *wb =
         (const volatile panobsd_warmboot_t *)(uintptr_t)PANOBSD_WARMBOOT_UNCACHED;
@@ -692,11 +725,12 @@ void panoboot_main(void)
     int has_warm_log = (wb->magic == PANOBSD_WARMBOOT_MAGIC || mb->msg_magic == PANOBSD_MSGBUF_MAGIC);
     int warm_panic = (wb->magic == PANOBSD_WARMBOOT_MAGIC && (wb->flags & PANOBSD_WARM_F_PANIC) != 0u);
 
-    // Skip blocking 2.5s PHY wait and USB init when immediate SPIFS autoboot is requested (fast sim boot)
+    // Skip blocking 2.5s PHY wait when immediate SPIFS/USB autoboot is requested (fast sim boot)
     int nfs_root = bootargs_has_nfs_root(g_cfg.bootargs);
-    int fast_autoboot = (!warm_panic && !nfs_root && g_cfg.autoboot && g_cfg.timeout == 0u && strcmp(g_cfg.boot_source, "spifs") == 0);
-    int wait_ms = fast_autoboot ? 0 : 2500;
-    if (!fast_autoboot) {
+    int fast_spifs = (!warm_panic && !nfs_root && g_cfg.autoboot && g_cfg.timeout == 0u && strcmp(g_cfg.boot_source, "spifs") == 0);
+    int fast_usb   = (!warm_panic && !nfs_root && g_cfg.autoboot && g_cfg.timeout == 0u && strcmp(g_cfg.boot_source, "usb") == 0);
+    int wait_ms    = (fast_spifs || fast_usb) ? 0 : 2500;
+    if (!fast_spifs) {
         usb_kbd_init();
         if (usb_try_mount(0) == 0)
             load_usb_boot_cfg_override();

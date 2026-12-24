@@ -6,10 +6,11 @@
 `timescale 1ns / 1ps
 
 module video_ctrl #(
-    parameter integer MEM_ADDR_W      = 25,
-    parameter integer DUAL_HEAD       = 0,
-    parameter integer WIDE_DMA        = 0,
-    parameter integer VID_FIFO_ADDR_W = 10
+    parameter integer MEM_ADDR_W       = 25,
+    parameter integer DUAL_HEAD        = 0,
+    parameter integer WIDE_DMA         = 0,
+    parameter integer VID_FIFO_ADDR_W  = 10,
+    parameter integer PALETTE_USE_BRAM = 1
 ) (
     input  wire                  clk,
     input  wire                  rst_n,
@@ -232,8 +233,8 @@ module video_ctrl #(
     // =========================================================================
     // Submodules: Head 0 Scanout, Optional Head 1 Scanout, 2D Blitter
     // =========================================================================
-    // Synchronous 1-cycle Cursor Palette (BRAM on DUAL_HEAD G2 for 150 MHz timing;
-    // distributed LUT-RAM on G1 to preserve the single remaining RAMB16 budget).
+    // Synchronous 1-cycle Cursor Palette (BRAM when DUAL_HEAD or PALETTE_USE_BRAM != 0;
+    // distributed LUT-RAM fallback only when PALETTE_USE_BRAM == 0).
     wire [7:0]  h0_pal_idx_pix, h1_pal_idx_pix;
     wire [31:0] h0_pal_data_pix;
     wire [31:0] h1_pal_data_pix;
@@ -242,7 +243,7 @@ module video_ctrl #(
     wire [23:0] h1_fb_pal_data_pix;
 
     generate
-        if (DUAL_HEAD != 0) begin : gen_pal0_blk
+        if (DUAL_HEAD != 0 || PALETTE_USE_BRAM != 0) begin : gen_pal0_blk
             (* ram_style = "block" *) reg [31:0] cur_pal0 [0:255];
 `ifdef SIMULATION
             integer p_idx;
@@ -287,7 +288,7 @@ module video_ctrl #(
 
     // Synchronous 256x24 Framebuffer Palette CLUT (0x800..0xBFF -> 0x00RRGGBB)
     generate
-        if (DUAL_HEAD != 0) begin : gen_fbpal0_blk
+        if (DUAL_HEAD != 0 || PALETTE_USE_BRAM != 0) begin : gen_fbpal0_blk
             (* ram_style = "block" *) reg [23:0] fb_pal0 [0:255];
 `ifdef SIMULATION
             integer fp0_idx;

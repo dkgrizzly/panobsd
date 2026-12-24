@@ -163,6 +163,7 @@ MD_SRCS := \
 	sys/riscv/dev/audio_pano.c \
 	sys/riscv/dev/crypto_pano.c \
 	sys/riscv/dev/usb_ulpi_pano.c \
+	sys/riscv/dev/usb_isp1760_pano.c \
 	sys/riscv/dev/sd_usb_pano.c \
 	sys/riscv/dev/if_pano.c \
 	sys/riscv/conf/ioconf.c \

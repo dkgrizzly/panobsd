@@ -7,9 +7,17 @@
 
     .option push
     .option norelax
+#ifdef PANOBOOT_G1
+#define PB_RELOC_ADDR 0x41E00000
+#define PB_STACK_TOP  0x41DFFFE0
+#else
+#define PB_RELOC_ADDR 0x46E00000
+#define PB_STACK_TOP  0x46DFFFE0
+#endif
+
 _start:
-    auipc   t0, 0                   // Runtime address of _start (0x40000000 or 0x46E00000)
-    li      t1, 0x46E00000
+    auipc   t0, 0                   // Runtime address of _start (0x40000000 or PB_RELOC_ADDR)
+    li      t1, PB_RELOC_ADDR
     beq     t0, t1, _at_target
 
     lui     t2, %hi(__image_end)
@@ -34,7 +42,7 @@ _start:
     .option pop
 
 _at_target:
-    li      sp, 0x46DFFFE0
+    li      sp, PB_STACK_TOP
     csrw    mie, zero
     csrci   mstatus, 0x8
     csrw    0x7C6, zero             // Ensure MTLB_CTRL.EN = 0

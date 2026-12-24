@@ -142,6 +142,26 @@ pano_sync_link(struct pano_softc *sc)
     }
 
     id = mdio_read(sc->sc_phy, 2u);
+    if (PANO_IS_G1()) {
+        ctrl &= ~PANO_ETH_CTRL_GMII;
+        PANO_ETH_CTRL = ctrl;
+        if (id == 0x0022u) {
+            u_int16_t phyctrl = mdio_read(sc->sc_phy, 31u);
+            u_int16_t opmode  = (u_int16_t)((phyctrl >> 2) & 7u);
+            if (opmode == 1u || opmode == 5u)
+                sc->sc_mbps = 10;
+            else if (opmode == 2u || opmode == 6u)
+                sc->sc_mbps = 100;
+            else {
+                u_int16_t anlpar = mdio_read(sc->sc_phy, 5u);
+                sc->sc_mbps = (anlpar != 0xFFFFu && (anlpar & 0x0180u)) ? 100 : 10;
+            }
+        } else {
+            sc->sc_mbps = 100;
+        }
+        return;
+    }
+
     if (id == 0x0141u) {
         u_int16_t ssr = mdio_read(sc->sc_phy, 17u);
         u_int16_t spd = (u_int16_t)((ssr >> 14) & 3u);
@@ -169,7 +189,7 @@ pano_init(struct pano_softc *sc)
     while (PANO_ETH_STATUS & PANO_ETH_STAT_RX_AVAIL)
         PANO_ETH_RX_POP = 1u;
     ctrl = PANO_ETH_CTRL_RX_EN | PANO_ETH_CTRL_TX_EN | PANO_ETH_CTRL_IRQ_RX;
-    if (sc->sc_mbps == 1000 || sc->sc_mbps == 0)
+    if (!PANO_IS_G1() && (sc->sc_mbps == 1000 || sc->sc_mbps == 0))
         ctrl |= PANO_ETH_CTRL_GMII;
     PANO_ETH_CTRL = ctrl;
     PANO_IRQ_ENABLE |= PANO_IRQ_ETH;

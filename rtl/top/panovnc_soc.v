@@ -28,7 +28,10 @@ module panovnc_soc #(
     parameter integer AUD_FIFO_ADDR_W       = 10,
     parameter integer VID_FIFO_ADDR_W       = 10,
     parameter integer ETH_RX_RING_BITS      = 2,
-    parameter integer ETH_TX_RING_BITS      = 0
+    parameter integer ETH_TX_RING_BITS      = 0,
+    parameter integer ENABLE_AUDIO          = 1,
+    parameter integer ENABLE_CRYPTO         = 1,
+    parameter integer PALETTE_USE_BRAM      = 1
 ) (
     input  wire                  clk,
     input  wire                  rst_n,
@@ -769,44 +772,64 @@ module panovnc_soc #(
 `endif
     );
 
-    audio_i2s_dma #(
-        .MEM_ADDR_W  (MEM_ADDR_W),
-        .FIFO_ADDR_W (AUD_FIFO_ADDR_W)
-    ) u_audio_i2s (
-        .clk            (clk),
-        .rst_n          (rst_n),
-        .hsel           (aud_i2s_hsel),
-        .htrans         (d_htrans),
-        .hwrite         (d_hwrite),
-        .haddr          (d_haddr),
-        .hwdata         (d_hwdata),
-        .hready_in      (d_hready),
-        .hrdata         (aud_i2s_hrdata),
-        .hreadyout      (aud_i2s_hreadyout),
-        .hresp          (aud_i2s_hresp),
-        .aud_mem_req    (aud_mem_req),
-        .aud_mem_we     (aud_mem_we),
-        .aud_mem_burst  (aud_mem_burst),
-        .aud_mem_addr   (aud_mem_addr),
-        .aud_mem_wdata  (aud_mem_wdata),
-        .aud_mem_wstrb  (aud_mem_wstrb),
-        .aud_mem_rdata  (aud_mem_rdata),
-        .aud_mem_rvalid (aud_mem_rvalid),
-        .aud_mem_ready  (aud_mem_ready),
-        .aud_irq        (aud_irq),
-        .audio_mclk     (audio_mclk_in),
-        .audio_bclk     (audio_bclk),
-        .audio_daclrc   (audio_daclrc),
-        .audio_dacdat   (audio_dacdat),
-        .audio_adclrc   (audio_adclrc),
-        .audio_adcdat   (audio_adcdat)
-    );
+    generate
+        if (ENABLE_AUDIO != 0) begin : gen_audio_i2s
+            audio_i2s_dma #(
+                .MEM_ADDR_W  (MEM_ADDR_W),
+                .FIFO_ADDR_W (AUD_FIFO_ADDR_W)
+            ) u_audio_i2s (
+                .clk            (clk),
+                .rst_n          (rst_n),
+                .hsel           (aud_i2s_hsel),
+                .htrans         (d_htrans),
+                .hwrite         (d_hwrite),
+                .haddr          (d_haddr),
+                .hwdata         (d_hwdata),
+                .hready_in      (d_hready),
+                .hrdata         (aud_i2s_hrdata),
+                .hreadyout      (aud_i2s_hreadyout),
+                .hresp          (aud_i2s_hresp),
+                .aud_mem_req    (aud_mem_req),
+                .aud_mem_we     (aud_mem_we),
+                .aud_mem_burst  (aud_mem_burst),
+                .aud_mem_addr   (aud_mem_addr),
+                .aud_mem_wdata  (aud_mem_wdata),
+                .aud_mem_wstrb  (aud_mem_wstrb),
+                .aud_mem_rdata  (aud_mem_rdata),
+                .aud_mem_rvalid (aud_mem_rvalid),
+                .aud_mem_ready  (aud_mem_ready),
+                .aud_irq        (aud_irq),
+                .audio_mclk     (audio_mclk_in),
+                .audio_bclk     (audio_bclk),
+                .audio_daclrc   (audio_daclrc),
+                .audio_dacdat   (audio_dacdat),
+                .audio_adclrc   (audio_adclrc),
+                .audio_adcdat   (audio_adcdat)
+            );
+        end else begin : gen_no_audio_i2s
+            assign aud_i2s_hrdata    = 32'd0;
+            assign aud_i2s_hreadyout = 1'b1;
+            assign aud_i2s_hresp     = 1'b0;
+            assign aud_mem_req       = 1'b0;
+            assign aud_mem_we        = 1'b0;
+            assign aud_mem_burst     = 1'b0;
+            assign aud_mem_addr      = {(MEM_ADDR_W-2){1'b0}};
+            assign aud_mem_wdata     = 32'd0;
+            assign aud_mem_wstrb     = 4'b0000;
+            assign aud_irq           = 1'b0;
+            assign audio_bclk        = 1'b0;
+            assign audio_daclrc      = 1'b0;
+            assign audio_dacdat      = 1'b0;
+            assign audio_adclrc      = 1'b0;
+        end
+    endgenerate
 
     video_ctrl #(
-        .MEM_ADDR_W      (MEM_ADDR_W),
-        .DUAL_HEAD       (DUAL_HEAD),
-        .WIDE_DMA        (WIDE_DMA),
-        .VID_FIFO_ADDR_W (VID_FIFO_ADDR_W)
+        .MEM_ADDR_W       (MEM_ADDR_W),
+        .DUAL_HEAD        (DUAL_HEAD),
+        .WIDE_DMA         (WIDE_DMA),
+        .VID_FIFO_ADDR_W  (VID_FIFO_ADDR_W),
+        .PALETTE_USE_BRAM (PALETTE_USE_BRAM)
     ) u_video_ctrl (
         .clk                (clk),
         .rst_n              (rst_n),
@@ -1026,21 +1049,29 @@ module panovnc_soc #(
 `endif
     );
 
-    crypto_accel #(
-        .ENABLE_AES_DEC (CRYPTO_ENABLE_AES_DEC),
-        .ENABLE_CHACHA  (CRYPTO_ENABLE_CHACHA)
-    ) u_crypto_accel (
-        .clk       (clk),
-        .rst_n     (rst_n),
-        .hsel      (crypto_hsel),
-        .htrans    (d_htrans),
-        .hwrite    (d_hwrite),
-        .haddr     (d_haddr),
-        .hwdata    (d_hwdata),
-        .hready_in (d_hready),
-        .hrdata    (crypto_hrdata),
-        .hreadyout (crypto_hreadyout),
-        .hresp     (crypto_hresp)
-    );
+    generate
+        if (ENABLE_CRYPTO != 0) begin : gen_crypto
+            crypto_accel #(
+                .ENABLE_AES_DEC (CRYPTO_ENABLE_AES_DEC),
+                .ENABLE_CHACHA  (CRYPTO_ENABLE_CHACHA)
+            ) u_crypto_accel (
+                .clk       (clk),
+                .rst_n     (rst_n),
+                .hsel      (crypto_hsel),
+                .htrans    (d_htrans),
+                .hwrite    (d_hwrite),
+                .haddr     (d_haddr),
+                .hwdata    (d_hwdata),
+                .hready_in (d_hready),
+                .hrdata    (crypto_hrdata),
+                .hreadyout (crypto_hreadyout),
+                .hresp     (crypto_hresp)
+            );
+        end else begin : gen_no_crypto
+            assign crypto_hrdata    = 32'd0;
+            assign crypto_hreadyout = 1'b1;
+            assign crypto_hresp     = 1'b0;
+        end
+    endgenerate
 
 endmodule

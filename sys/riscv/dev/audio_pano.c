@@ -482,7 +482,7 @@ aud_sync_drain(int max_ticks)
 void
 audio_pano_attach(int unit)
 {
-    if (unit != 0)
+    if (unit != 0 || PANO_IS_G1())
         return;
 
     bzero(&aud_sc, sizeof(aud_sc));

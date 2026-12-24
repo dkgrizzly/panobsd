@@ -4,6 +4,30 @@
 #include "spifs.h"
 #include "spi_flash.h"
 #include "libc_min.h"
+
+#ifdef PANOBOOT_G1
+
+int spifs_is_mounted(void) { return 0; }
+int spifs_format(void) { return -1; }
+int spifs_mount(int auto_format) { (void)auto_format; return -1; }
+int spifs_sync(void) { return 0; }
+int spifs_read_file(const char *path, uint8_t *dst, uint32_t cap, uint32_t *out_len)
+{ (void)path; (void)dst; (void)cap; (void)out_len; return -1; }
+int spifs_write_file(const char *path, const uint8_t *data, uint32_t len)
+{ (void)path; (void)data; (void)len; return -1; }
+int spifs_remove(const char *path) { (void)path; return -1; }
+int spifs_list_dir(const char *path, spifs_dirent_t *out, uint32_t max_entries, uint32_t *out_cnt)
+{ (void)path; (void)out; (void)max_entries; if (out_cnt) *out_cnt = 0u; return -1; }
+int spifs_stat_fs(uint32_t *used_blocks, uint32_t *total_blocks, uint32_t *block_size)
+{
+    if (used_blocks) *used_blocks = 0u;
+    if (total_blocks) *total_blocks = 0u;
+    if (block_size) *block_size = 0u;
+    return -1;
+}
+
+#else
+
 #include "../third_party/littlefs/lfs.h"
 
 #define SPIFS_BLOCK_SIZE   4096u
@@ -273,3 +297,5 @@ int spifs_stat_fs(uint32_t *used_blocks, uint32_t *total_blocks, uint32_t *block
         *block_size = g_lfs_cfg.block_size;
     return 0;
 }
+
+#endif
