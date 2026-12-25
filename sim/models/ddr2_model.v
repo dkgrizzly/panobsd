@@ -4,8 +4,9 @@
 `timescale 1ns / 1ps
 
 module ddr2_model #(
-    parameter integer ROW_BITS_SIM = 5,
-    parameter integer CHECK_TREFI  = 1
+    parameter integer ROW_BITS_SIM  = 5,
+    parameter integer CHECK_TREFI   = 1,
+    parameter integer TREFI_MAX_CYC = 780
 ) (
     input  wire        ck_p,
     input  wire        ck_n,
@@ -112,12 +113,16 @@ module ddr2_model #(
         CMD_WR  = 3'b100,
         CMD_RD  = 3'b101;
 
+    reg [2:0]          dqs_beat = 3'd4;
+    reg [9:0]          cap_col;
+    reg [IDX_BITS-1:0] cap_idx;
+
     always @(posedge ck_p or negedge ck_p) begin
         if (ck_p === 1'b1) begin
             cyc_cnt <= cyc_cnt + 32'd1;
 
             if (init_ok && CHECK_TREFI != 0) begin
-                if (ref_timer_cyc > 32'd390) begin
+                if (ref_timer_cyc > TREFI_MAX_CYC) begin
                     $display("DDR2 MODEL FAIL: tREFI violation (%0d cycles)", ref_timer_cyc);
                     $fatal(1);
                 end
@@ -242,11 +247,37 @@ module ddr2_model #(
                     default: ;
                 endcase
             end
+`ifdef VERILATOR
+            if (wr_p0_v) begin
+                wr_act_ba  <= wr_p0_ba;
+                wr_act_row <= wr_p0_row;
+                wr_act_col <= wr_p0_col;
+                dqs_beat   <= 3'd1;
+                cap_idx = mem_index(wr_p0_ba, wr_p0_row, wr_p0_col);
+                if (!dm[0]) mem[cap_idx][7:0]  <= dq[7:0];
+                if (!dm[1]) mem[cap_idx][15:8] <= dq[15:8];
+            end else if (dqs_beat == 3'd2) begin
+                dqs_beat <= 3'd3;
+                cap_col  = {wr_act_col[9:2], wr_act_col[1:0] + 2'd2};
+                cap_idx  = mem_index(wr_act_ba, wr_act_row, cap_col);
+                if (!dm[0]) mem[cap_idx][7:0]  <= dq[7:0];
+                if (!dm[1]) mem[cap_idx][15:8] <= dq[15:8];
+            end
+`endif
         end else if (ck_p === 1'b0) begin
             wr_p0_v   <= wr_p1_v;
             wr_p0_ba  <= wr_p1_ba;
             wr_p0_row <= wr_p1_row;
             wr_p0_col <= wr_p1_col;
+`ifdef VERILATOR
+            if (dqs_beat == 3'd1 || dqs_beat == 3'd3) begin
+                cap_col = {wr_act_col[9:2], wr_act_col[1:0] + ((dqs_beat == 3'd1) ? 2'd1 : 2'd3)};
+                cap_idx = mem_index(wr_act_ba, wr_act_row, cap_col);
+                if (!dm[0]) mem[cap_idx][7:0]  <= dq[7:0];
+                if (!dm[1]) mem[cap_idx][15:8] <= dq[15:8];
+                dqs_beat <= (dqs_beat == 3'd1) ? 3'd2 : 3'd4;
+            end
+`endif
             if (rd_burst_on && (rd_beat == 2'd1 || rd_beat == 2'd3)) begin
                 rd_oe     <= 1'b1;
                 rd_dq_out <= mem[mem_index(rd_cur_ba, rd_cur_row,
@@ -271,10 +302,7 @@ module ddr2_model #(
     assign dqs_p = 2'bzz;
     assign dqs_n = 2'bzz;
 
-    reg [2:0]  dqs_beat    = 3'd4;
-    reg [9:0]  cap_col;
-    reg [IDX_BITS-1:0] cap_idx;
-
+`ifndef VERILATOR
     always @(posedge dqs_p[0] or negedge dqs_p[0]) begin
         if (dqs_p[0] === 1'b1) begin
             if (wr_p0_v) begin
@@ -302,5 +330,6 @@ module ddr2_model #(
             end
         end
     end
+`endif
 
 endmodule

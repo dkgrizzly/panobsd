@@ -274,6 +274,7 @@ module soc_g2_sim_top #(
     ) u_ddr2 (
         .clk_50        (clk_50),
         .clk_100       (clk_100),
+        .clk_100_90    (1'b0),
         .rst_n         (rst_n),
         .rd_tap        (ddr2_rd_tap),
         .mem_init_done (mem_init_done),

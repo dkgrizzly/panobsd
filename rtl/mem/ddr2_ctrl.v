@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Clean-Room Dual-Bank Lockstep DDR2 Controller (2 x MT47H32M16NF-25E = 128 MB @ 50 MHz)
-// Synchronous 50 MHz SoC Bus & DDR2 Controller Domain + 100 MHz SDR IOB PHY
+// Clean-Room Dual-Bank Lockstep DDR2 Controller (2 x MT47H32M16NF-25E = 128 MB @ 100 MHz / 200 MT/s)
+// Synchronous 50 MHz SoC Bus Front-End + 100 MHz JEDEC DDR2 FSM & 64x64 Stream Buffer
 
 `timescale 1ns / 1ps
 
@@ -10,6 +10,7 @@ module ddr2_ctrl #(
 ) (
     input  wire                  clk_50,
     input  wire                  clk_100,
+    input  wire                  clk_100_90,
     input  wire                  rst_n,
     input  wire [2:0]            rd_tap,
 
@@ -22,8 +23,8 @@ module ddr2_ctrl #(
     input  wire [MEM_ADDR_W-1:2] mem_addr,
     input  wire [31:0]           mem_wdata,
     input  wire [3:0]            mem_wstrb,
-    output reg  [31:0]           mem_rdata,
-    output reg  [31:0]           mem_rdata_hi,
+    output wire [31:0]           mem_rdata,
+    output wire [31:0]           mem_rdata_hi,
     output reg                   mem_rvalid,
     output reg                   mem_rvalid_wide,
     output wire                  mem_ready,
@@ -60,22 +61,22 @@ module ddr2_ctrl #(
 );
 
     // -------------------------------------------------------------------------
-    // Timing Constants @ 50 MHz (tCK = 20 ns)
+    // Timing Constants @ 100 MHz (tCK = 10 ns)
     // -------------------------------------------------------------------------
-    localparam [15:0] INIT_WAIT_CYCLES = (SIM_FAST_INIT != 0) ? 16'd32 : 16'd10200; // >200 us
-    localparam [15:0] INIT_CKE_CYCLES  = (SIM_FAST_INIT != 0) ? 16'd8  : 16'd24;    // >=400 ns
-    localparam [8:0]  TREFI_CYCLES     = 9'd280; // 5.60 us (safe margin before 77-cyc stream + tREFI<=390)
+    localparam [15:0] INIT_WAIT_CYCLES = (SIM_FAST_INIT != 0) ? 16'd32 : 16'd20400; // >200 us
+    localparam [15:0] INIT_CKE_CYCLES  = (SIM_FAST_INIT != 0) ? 16'd8  : 16'd48;    // >=400 ns
+    localparam [9:0]  TREFI_CYCLES     = 10'd640; // 6.40 us (safe margin before 128w stream + tREFI<=780)
 
     localparam [3:0]
-        WAIT_TRP  = 4'd1, // 2 clk_50 (40 ns >= 15 ns)
-        WAIT_TRCD = 4'd1, // 2 clk_50 (40 ns >= 15 ns)
-        WAIT_TRFC = 4'd5, // 6 clk_50 (120 ns >= 105 ns for 512Mb DDR2)
-        WAIT_TMRD = 4'd1, // 2 clk_50 (40 ns >= 2 tCK)
-        WAIT_TWR  = 4'd2; // 3 clk_50 (60 ns >= 15 ns + recovery)
+        WAIT_TRP  = 4'd0,  // 2 clk_100 (20 ns >= 12.5/15 ns)
+        WAIT_TRCD = 4'd0,  // 2 clk_100 (20 ns >= 12.5/15 ns)
+        WAIT_TRFC = 4'd10, // 12 clk_100 (120 ns >= 105 ns for 512Mb DDR2)
+        WAIT_TMRD = 4'd1,  // 3 clk_100 (30 ns >= 20 ns / 2 tCK)
+        WAIT_TWR  = 4'd1;  // 3 clk_100 (30 ns >= 15 ns after last beat; 7 tCK WR->PRE)
 
     // DDR2 Mode Registers:
     // EMR1 = 0x0001 (DLL Disabled for clean <= 125 MHz operation, AL=0)
-    // MR   = 0x0432 (WR=3 [11:9]=010 -> bits 11:9 = 010 => 0x0432, CL=3, BL=4)
+    // MR   = 0x0432 (WR=3tCK, CL=3, Sequential, BL=4)
     localparam [12:0] EMR2_VAL     = 13'h0000;
     localparam [12:0] EMR3_VAL     = 13'h0000;
     localparam [12:0] EMR1_OCD_DEF = 13'h0381; // DLL disabled + OCD Default
@@ -83,47 +84,240 @@ module ddr2_ctrl #(
     localparam [12:0] MR_VAL       = 13'h0432; // WR=3tCK, CL=3, Sequential, BL=4
 
     // -------------------------------------------------------------------------
-    // Reset Synchronizer (clk_50)
+    // Local Synchronous Reset Capture (clk_50 -> clk_100, breaks fanout path)
     // -------------------------------------------------------------------------
-    reg rst_s1   = 1'b0;
-    reg rst_50_n = 1'b0;
-    always @(posedge clk_50 or negedge rst_n) begin
-        if (!rst_n) begin
-            rst_s1   <= 1'b0;
-            rst_50_n <= 1'b0;
+    reg rst_local_50 = 1'b0;
+    reg rst_50_n     = 1'b0;
+    always @(posedge clk_50) begin
+        rst_local_50 <= rst_n;
+        rst_50_n     <= rst_local_50;
+    end
+
+    reg rst100_s1 = 1'b0;
+    reg rst_100_n = 1'b0;
+    always @(posedge clk_100) begin
+        rst100_s1 <= rst_local_50;
+        rst_100_n <= rst100_s1;
+    end
+
+    // -------------------------------------------------------------------------
+    // Synchronous 2:1 Handshake State (clk_50 <-> clk_100)
+    // -------------------------------------------------------------------------
+    reg                  init_done_50        = 1'b0;
+    reg                  busy_50             = 1'b0;
+    reg                  req_tog_50          = 1'b0;
+    reg                  done_ack_50         = 1'b0;
+    reg                  rd_streaming_50     = 1'b0;
+    reg [1:0]            rd_out_idx_50       = 2'd0;
+    reg                  stream_rd_active_50 = 1'b0;
+    reg [6:0]            stream_rd_idx_50    = 7'd0;
+    reg [6:0]            stream_rd_target_50 = 7'd0;
+    reg                  stream_last_sent_50 = 1'b0;
+    reg                  stream_dram_done_50 = 1'b0;
+
+    reg                  req_we_50           = 1'b0;
+    reg                  req_burst_50        = 1'b0;
+    reg [1:0]            req_stream_50       = 2'd0;
+    reg [MEM_ADDR_W-1:2] req_addr_50         = {(MEM_ADDR_W-2){1'b0}};
+    reg [31:0]           req_wdata_50        = 32'd0;
+    reg [3:0]            req_wstrb_50        = 4'b0000;
+
+    reg                  init_done_r         = 1'b0;
+    reg                  busy_100            = 1'b0;
+    reg                  req_ack_100         = 1'b0;
+    reg                  done_tog_100        = 1'b0;
+
+    reg                  req_we_100          = 1'b0;
+    reg [1:0]            req_stream_100      = 2'd0;
+    reg [MEM_ADDR_W-1:2] req_addr_100        = {(MEM_ADDR_W-2){1'b0}};
+    reg [31:0]           req_wdata_100       = 32'd0;
+    reg [3:0]            req_wstrb_100       = 4'b0000;
+
+    reg [6:0]            stream_cyc          = 7'd0;
+    reg [6:0]            stream_cmd_end      = 7'd0;
+    reg [6:0]            stream_end_cyc      = 7'd0;
+    reg [9:0]            stream_col          = 10'd0;
+
+    reg [31:0] rbuf0 = 32'd0, rbuf1 = 32'd0, rbuf2 = 32'd0, rbuf3 = 32'd0;
+
+    // 64 x 64-bit stream read buffer (written @ clk_100, drained @ clk_50)
+    reg [6:0]  sbuf_wr_cnt_100 = 7'd0;
+    reg [31:0] mem_rdata_r     = 32'd0;
+    wire [31:0] sbuf_rd_lo, sbuf_rd_hi;
+
+    assign mem_rdata     = mem_rvalid_wide ? sbuf_rd_lo : mem_rdata_r;
+    assign mem_rdata_hi  = sbuf_rd_hi;
+    assign mem_init_done = init_done_50;
+    assign mem_ready     = init_done_50 && !busy_50;
+
+    wire sbuf_we_100   = (state == ST_STREAM_RD) && (stream_cyc >= 7'd10);
+    wire sbuf_rd_en_50 = stream_rd_active_50 && !stream_last_sent_50 &&
+                         (req_tog_50 == req_ack_100) && (sbuf_wr_cnt_100 > stream_rd_idx_50);
+
+`ifdef SIMULATION
+    reg [31:0] sbuf_lo_mem [0:63];
+    reg [31:0] sbuf_hi_mem [0:63];
+    reg [31:0] sbuf_rd_lo_r = 32'd0;
+    reg [31:0] sbuf_rd_hi_r = 32'd0;
+    integer sbuf_i;
+    initial begin
+        for (sbuf_i = 0; sbuf_i < 64; sbuf_i = sbuf_i + 1) begin
+            sbuf_lo_mem[sbuf_i] = 32'd0;
+            sbuf_hi_mem[sbuf_i] = 32'd0;
+        end
+    end
+    always @(posedge clk_100) begin
+        if (sbuf_we_100) begin
+            sbuf_lo_mem[sbuf_wr_cnt_100[5:0]] <= rd_dq0;
+            sbuf_hi_mem[sbuf_wr_cnt_100[5:0]] <= rd_dq1;
+        end
+    end
+    always @(posedge clk_50) begin
+        if (sbuf_rd_en_50) begin
+            sbuf_rd_lo_r <= sbuf_lo_mem[stream_rd_idx_50[5:0]];
+            sbuf_rd_hi_r <= sbuf_hi_mem[stream_rd_idx_50[5:0]];
+        end
+    end
+    assign sbuf_rd_lo = sbuf_rd_lo_r;
+    assign sbuf_rd_hi = sbuf_rd_hi_r;
+`else
+    wire [31:0] sbuf_doa_lo_u, sbuf_doa_hi_u;
+    wire [3:0]  sbuf_dopa_lo_u, sbuf_dopb_lo_u, sbuf_dopa_hi_u, sbuf_dopb_hi_u;
+
+    RAMB16BWER #(
+        .SIM_DEVICE   ("SPARTAN6"),
+        .DATA_WIDTH_A (36),
+        .DATA_WIDTH_B (36),
+        .WRITE_MODE_A ("WRITE_FIRST"),
+        .WRITE_MODE_B ("READ_FIRST"),
+        .DOA_REG      (0),
+        .DOB_REG      (0)
+    ) u_sbuf_lo (
+        .CLKA(clk_100), .ENA(sbuf_we_100), .WEA({4{sbuf_we_100}}),
+        .REGCEA(1'b1), .RSTA(1'b0),
+        .ADDRA({3'b000, sbuf_wr_cnt_100[5:0], 5'b00000}),
+        .DIA(rd_dq0), .DIPA(4'b0000), .DOA(sbuf_doa_lo_u), .DOPA(sbuf_dopa_lo_u),
+        .CLKB(clk_50), .ENB(sbuf_rd_en_50), .WEB(4'b0000),
+        .REGCEB(1'b1), .RSTB(1'b0),
+        .ADDRB({3'b000, stream_rd_idx_50[5:0], 5'b00000}),
+        .DIB(32'd0), .DIPB(4'b0000), .DOB(sbuf_rd_lo), .DOPB(sbuf_dopb_lo_u)
+    );
+
+    RAMB16BWER #(
+        .SIM_DEVICE   ("SPARTAN6"),
+        .DATA_WIDTH_A (36),
+        .DATA_WIDTH_B (36),
+        .WRITE_MODE_A ("WRITE_FIRST"),
+        .WRITE_MODE_B ("READ_FIRST"),
+        .DOA_REG      (0),
+        .DOB_REG      (0)
+    ) u_sbuf_hi (
+        .CLKA(clk_100), .ENA(sbuf_we_100), .WEA({4{sbuf_we_100}}),
+        .REGCEA(1'b1), .RSTA(1'b0),
+        .ADDRA({3'b000, sbuf_wr_cnt_100[5:0], 5'b00000}),
+        .DIA(rd_dq1), .DIPA(4'b0000), .DOA(sbuf_doa_hi_u), .DOPA(sbuf_dopa_hi_u),
+        .CLKB(clk_50), .ENB(sbuf_rd_en_50), .WEB(4'b0000),
+        .REGCEB(1'b1), .RSTB(1'b0),
+        .ADDRB({3'b000, stream_rd_idx_50[5:0], 5'b00000}),
+        .DIB(32'd0), .DIPB(4'b0000), .DOB(sbuf_rd_hi), .DOPB(sbuf_dopb_hi_u)
+    );
+`endif
+
+    // -------------------------------------------------------------------------
+    // clk_50 Slave Front-End
+    // -------------------------------------------------------------------------
+    always @(posedge clk_50) begin
+        if (!rst_50_n) begin
+            init_done_50        <= 1'b0;
+            busy_50             <= 1'b0;
+            req_tog_50          <= 1'b0;
+            done_ack_50         <= 1'b0;
+            rd_streaming_50     <= 1'b0;
+            rd_out_idx_50       <= 2'd0;
+            stream_rd_active_50 <= 1'b0;
+            stream_rd_idx_50    <= 7'd0;
+            stream_rd_target_50 <= 7'd0;
+            stream_last_sent_50 <= 1'b0;
+            stream_dram_done_50 <= 1'b0;
+            req_we_50           <= 1'b0;
+            req_burst_50        <= 1'b0;
+            req_stream_50       <= 2'd0;
+            req_addr_50         <= {(MEM_ADDR_W-2){1'b0}};
+            req_wdata_50        <= 32'd0;
+            req_wstrb_50        <= 4'b0000;
+            mem_rvalid          <= 1'b0;
+            mem_rvalid_wide     <= 1'b0;
+            mem_rdata_r         <= 32'd0;
         end else begin
-            rst_s1   <= 1'b1;
-            rst_50_n <= rst_s1;
+            init_done_50    <= init_done_r;
+            mem_rvalid      <= 1'b0;
+            mem_rvalid_wide <= 1'b0;
+
+            if (rd_streaming_50) begin
+                mem_rvalid <= 1'b1;
+                case (rd_out_idx_50)
+                    2'd1:    mem_rdata_r <= rbuf1;
+                    2'd2:    mem_rdata_r <= rbuf2;
+                    default: mem_rdata_r <= rbuf3;
+                endcase
+                if (rd_out_idx_50 == 2'd3) begin
+                    rd_streaming_50 <= 1'b0;
+                    busy_50         <= 1'b0;
+                end else begin
+                    rd_out_idx_50 <= rd_out_idx_50 + 2'd1;
+                end
+            end else if (stream_rd_active_50) begin
+                if (done_tog_100 != done_ack_50) begin
+                    done_ack_50         <= done_tog_100;
+                    stream_dram_done_50 <= 1'b1;
+                end
+                if (sbuf_rd_en_50) begin
+                    mem_rvalid       <= 1'b1;
+                    mem_rvalid_wide  <= 1'b1;
+                    stream_rd_idx_50 <= stream_rd_idx_50 + 7'd1;
+                    if ((stream_rd_idx_50 + 7'd1) == stream_rd_target_50)
+                        stream_last_sent_50 <= 1'b1;
+                end else if (stream_last_sent_50 && (stream_dram_done_50 || (done_tog_100 != done_ack_50))) begin
+                    stream_rd_active_50 <= 1'b0;
+                    stream_last_sent_50 <= 1'b0;
+                    busy_50             <= 1'b0;
+                end
+            end else if (busy_50 && (done_tog_100 != done_ack_50)) begin
+                done_ack_50 <= done_tog_100;
+                if (req_we_50) begin
+                    busy_50 <= 1'b0;
+                end else begin
+                    mem_rvalid  <= 1'b1;
+                    mem_rdata_r <= rbuf0;
+                    if (!req_burst_50) begin
+                        busy_50 <= 1'b0;
+                    end else begin
+                        rd_streaming_50 <= 1'b1;
+                        rd_out_idx_50   <= 2'd1;
+                    end
+                end
+            end else if (mem_req && init_done_50 && !busy_50) begin
+                req_we_50     <= mem_we;
+                req_burst_50  <= mem_burst;
+                req_stream_50 <= mem_stream;
+                req_addr_50   <= mem_addr;
+                req_wdata_50  <= mem_wdata;
+                req_wstrb_50  <= mem_wstrb;
+                busy_50       <= 1'b1;
+                req_tog_50    <= ~req_tog_50;
+                if (!mem_we && (mem_stream != 2'd0)) begin
+                    stream_rd_active_50 <= 1'b1;
+                    stream_rd_idx_50    <= 7'd0;
+                    stream_rd_target_50 <= (mem_stream == 2'd2) ? 7'd64 : 7'd32;
+                    stream_last_sent_50 <= 1'b0;
+                    stream_dram_done_50 <= 1'b0;
+                end
+            end
         end
     end
 
     // -------------------------------------------------------------------------
-    // Synchronous SoC Bus Control + Read Streamer
-    // -------------------------------------------------------------------------
-    reg                  init_done_r  = 1'b0;
-    reg                  busy_r       = 1'b0;
-    reg                  rd_streaming = 1'b0;
-    reg [1:0]            rd_out_idx   = 2'd0;
-
-    reg                  req_we_r     = 1'b0;
-    reg                  req_burst_r  = 1'b0;
-    reg [1:0]            req_stream_r = 2'd0;
-    reg [MEM_ADDR_W-1:2] req_addr_r   = {(MEM_ADDR_W-2){1'b0}};
-    reg [31:0]           req_wdata_r  = 32'd0;
-    reg [3:0]            req_wstrb_r  = 4'b0000;
-
-    reg [6:0]            stream_cyc     = 7'd0;
-    reg [6:0]            stream_cmd_end = 7'd0;
-    reg [6:0]            stream_end_cyc = 7'd0;
-    reg [9:0]            stream_col     = 10'd0;
-
-    reg [31:0] rbuf0 = 32'd0, rbuf1 = 32'd0, rbuf2 = 32'd0, rbuf3 = 32'd0;
-
-    assign mem_init_done = init_done_r;
-    assign mem_ready     = init_done_r && (state == ST_IDLE) && !ref_req && !busy_r && !rd_streaming;
-
-    // -------------------------------------------------------------------------
-    // JEDEC DDR2 State Machine
+    // JEDEC DDR2 State Machine (clk_100 domain)
     // -------------------------------------------------------------------------
     localparam [4:0]
         ST_INIT_WAIT   = 5'd0,
@@ -159,7 +353,7 @@ module ddr2_ctrl #(
     reg [4:0]  state      = ST_INIT_WAIT;
     reg [4:0]  next_state = ST_IDLE;
     reg [15:0] wait_cnt   = INIT_WAIT_CYCLES;
-    reg [8:0]  ref_cnt    = 9'd0;
+    reg [9:0]  ref_cnt    = 10'd0;
     reg        ref_req    = 1'b0;
 
     reg        cmd_cke    = 1'b0;
@@ -181,14 +375,13 @@ module ddr2_ctrl #(
     wire [31:0] rd_dq0, rd_dq1;
 
     // 2 x MT47H32M16 (4 banks -> BA[1:0], BA[2]=0; 13 rows; 10 cols -> 128 MB)
-    wire [2:0]  req_bank = {1'b0, req_addr_r[26:25]};
-    wire [12:0] req_row  = req_addr_r[24:12];
-    wire [12:0] req_col  = {3'b000, req_addr_r[11:2]}; // A10=0
+    wire [2:0]  req_bank = {1'b0, req_addr_100[26:25]};
+    wire [12:0] req_col  = {3'b000, req_addr_100[11:2]}; // A10=0
 
     ddr2_phy_s6 u_phy (
         .clk_100     (clk_100),
-        .clk_50      (clk_50),
-        .rst_50_n    (rst_50_n),
+        .clk_100_90  (clk_100_90),
+        .rst_100_n   (rst_100_n),
         .cmd_cke     (cmd_cke),
         .cmd_odt     (cmd_odt),
         .cmd_ras_n   (cmd_ras_n),
@@ -242,82 +435,61 @@ module ddr2_ctrl #(
         end
     endtask
 
-    always @(posedge clk_50 or negedge rst_50_n) begin
-        if (!rst_50_n) begin
-            state        <= ST_INIT_WAIT;
-            next_state   <= ST_IDLE;
-            wait_cnt     <= INIT_WAIT_CYCLES;
-            init_done_r  <= 1'b0;
-            busy_r       <= 1'b0;
-            rd_streaming <= 1'b0;
-            rd_out_idx   <= 2'd0;
-            mem_rvalid      <= 1'b0;
-            mem_rvalid_wide <= 1'b0;
-            mem_rdata       <= 32'd0;
-            mem_rdata_hi    <= 32'd0;
-            req_we_r        <= 1'b0;
-            req_burst_r     <= 1'b0;
-            req_stream_r    <= 2'd0;
-            req_addr_r      <= {(MEM_ADDR_W-2){1'b0}};
-            req_wdata_r     <= 32'd0;
-            req_wstrb_r     <= 4'b0000;
+    always @(posedge clk_100) begin
+        if (!rst_100_n) begin
+            state           <= ST_INIT_WAIT;
+            next_state      <= ST_IDLE;
+            wait_cnt        <= INIT_WAIT_CYCLES;
+            init_done_r     <= 1'b0;
+            busy_100        <= 1'b0;
+            req_ack_100     <= 1'b0;
+            done_tog_100    <= 1'b0;
+            req_we_100      <= 1'b0;
+            req_stream_100  <= 2'd0;
+            req_addr_100    <= {(MEM_ADDR_W-2){1'b0}};
+            req_wdata_100   <= 32'd0;
+            req_wstrb_100   <= 4'b0000;
             stream_cyc      <= 7'd0;
             stream_cmd_end  <= 7'd0;
             stream_end_cyc  <= 7'd0;
             stream_col      <= 10'd0;
-            ref_cnt      <= 9'd0;
-            ref_req      <= 1'b0;
+            sbuf_wr_cnt_100 <= 7'd0;
+            ref_cnt         <= 10'd0;
+            ref_req         <= 1'b0;
 
-            cmd_cke      <= 1'b0;
-            cmd_odt      <= 1'b0;
-            cmd_ras_n    <= 1'b1;
-            cmd_cas_n    <= 1'b1;
-            cmd_we_n     <= 1'b1;
-            cmd_ba       <= 3'b000;
-            cmd_a        <= 13'd0;
+            cmd_cke         <= 1'b0;
+            cmd_odt         <= 1'b0;
+            cmd_ras_n       <= 1'b1;
+            cmd_cas_n       <= 1'b1;
+            cmd_we_n        <= 1'b1;
+            cmd_ba          <= 3'b000;
+            cmd_a           <= 13'd0;
 
-            wr_dq_oe     <= 1'b0;
-            wr_dq0       <= 32'd0;
-            wr_dq1       <= 32'd0;
-            wr_dm0       <= 4'b1111;
-            wr_dm1       <= 4'b1111;
-            wr_dqs_oe    <= 1'b0;
-            wr_dqs_hi    <= 1'b0;
-            rbuf0        <= 32'd0;
-            rbuf1        <= 32'd0;
-            rbuf2        <= 32'd0;
-            rbuf3        <= 32'd0;
+            wr_dq_oe        <= 1'b0;
+            wr_dq0          <= 32'd0;
+            wr_dq1          <= 32'd0;
+            wr_dm0          <= 4'b1111;
+            wr_dm1          <= 4'b1111;
+            wr_dqs_oe       <= 1'b0;
+            wr_dqs_hi       <= 1'b0;
+            rbuf0           <= 32'd0;
+            rbuf1           <= 32'd0;
+            rbuf2           <= 32'd0;
+            rbuf3           <= 32'd0;
         end else begin
             issue_nop();
-            mem_rvalid      <= 1'b0;
-            mem_rvalid_wide <= 1'b0;
-            wr_dq_oe        <= 1'b0;
-            wr_dqs_oe  <= 1'b0;
-            wr_dqs_hi  <= 1'b0;
-            wr_dm0     <= 4'b1111;
-            wr_dm1     <= 4'b1111;
+            wr_dq_oe  <= 1'b0;
+            wr_dqs_oe <= 1'b0;
+            wr_dqs_hi <= 1'b0;
+            wr_dm0    <= 4'b1111;
+            wr_dm1    <= 4'b1111;
 
             if (init_done_r) begin
-                if (ref_cnt == (TREFI_CYCLES - 9'd1)) begin
-                    ref_cnt <= 9'd0;
+                if (ref_cnt == (TREFI_CYCLES - 10'd1)) begin
+                    ref_cnt <= 10'd0;
                     ref_req <= 1'b1;
                 end else begin
-                    ref_cnt <= ref_cnt + 9'd1;
-                end
-            end
-
-            if (rd_streaming) begin
-                mem_rvalid <= 1'b1;
-                case (rd_out_idx)
-                    2'd1: mem_rdata <= rbuf1;
-                    2'd2: mem_rdata <= rbuf2;
-                    default: mem_rdata <= rbuf3;
-                endcase
-                if (rd_out_idx == 2'd3) begin
-                    rd_streaming <= 1'b0;
-                    busy_r       <= 1'b0;
-                end else begin
-                    rd_out_idx <= rd_out_idx + 2'd1;
+                    ref_cnt <= ref_cnt + 10'd1;
                 end
             end
 
@@ -342,80 +514,80 @@ module ddr2_ctrl #(
                 end
 
                 ST_INIT_PRE1: begin
-                    cmd_cke   <= 1'b1;
-                    cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b1; cmd_we_n <= 1'b0;
-                    cmd_ba    <= 3'b000;
-                    cmd_a     <= 13'h0400;
+                    cmd_cke    <= 1'b1;
+                    cmd_ras_n  <= 1'b0; cmd_cas_n <= 1'b1; cmd_we_n <= 1'b0;
+                    cmd_ba     <= 3'b000;
+                    cmd_a      <= 13'h0400;
                     wait_cnt   <= {12'd0, WAIT_TRP};
                     next_state <= ST_INIT_EMR2;
                     state      <= ST_WAIT_NEXT;
                 end
 
                 ST_INIT_EMR2: begin
-                    cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
-                    cmd_ba    <= 3'b010; cmd_a <= EMR2_VAL;
+                    cmd_ras_n  <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
+                    cmd_ba     <= 3'b010; cmd_a <= EMR2_VAL;
                     wait_cnt   <= {12'd0, WAIT_TMRD};
                     next_state <= ST_INIT_EMR3;
                     state      <= ST_WAIT_NEXT;
                 end
 
                 ST_INIT_EMR3: begin
-                    cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
-                    cmd_ba    <= 3'b011; cmd_a <= EMR3_VAL;
+                    cmd_ras_n  <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
+                    cmd_ba     <= 3'b011; cmd_a <= EMR3_VAL;
                     wait_cnt   <= {12'd0, WAIT_TMRD};
                     next_state <= ST_INIT_EMR1;
                     state      <= ST_WAIT_NEXT;
                 end
 
                 ST_INIT_EMR1: begin
-                    cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
-                    cmd_ba    <= 3'b001; cmd_a <= EMR1_OCD_EX;
+                    cmd_ras_n  <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
+                    cmd_ba     <= 3'b001; cmd_a <= EMR1_OCD_EX;
                     wait_cnt   <= {12'd0, WAIT_TMRD};
                     next_state <= ST_INIT_MR;
                     state      <= ST_WAIT_NEXT;
                 end
 
                 ST_INIT_MR: begin
-                    cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
-                    cmd_ba    <= 3'b000; cmd_a <= MR_VAL;
+                    cmd_ras_n  <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
+                    cmd_ba     <= 3'b000; cmd_a <= MR_VAL;
                     wait_cnt   <= {12'd0, WAIT_TMRD};
                     next_state <= ST_INIT_PRE2;
                     state      <= ST_WAIT_NEXT;
                 end
 
                 ST_INIT_PRE2: begin
-                    cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b1; cmd_we_n <= 1'b0;
-                    cmd_ba    <= 3'b000; cmd_a <= 13'h0400;
+                    cmd_ras_n  <= 1'b0; cmd_cas_n <= 1'b1; cmd_we_n <= 1'b0;
+                    cmd_ba     <= 3'b000; cmd_a <= 13'h0400;
                     wait_cnt   <= {12'd0, WAIT_TRP};
                     next_state <= ST_INIT_REF1;
                     state      <= ST_WAIT_NEXT;
                 end
 
                 ST_INIT_REF1: begin
-                    cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b1;
+                    cmd_ras_n  <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b1;
                     wait_cnt   <= {12'd0, WAIT_TRFC};
                     next_state <= ST_INIT_REF2;
                     state      <= ST_WAIT_NEXT;
                 end
 
                 ST_INIT_REF2: begin
-                    cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b1;
+                    cmd_ras_n  <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b1;
                     wait_cnt   <= {12'd0, WAIT_TRFC};
                     next_state <= ST_INIT_OCD_D;
                     state      <= ST_WAIT_NEXT;
                 end
 
                 ST_INIT_OCD_D: begin
-                    cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
-                    cmd_ba    <= 3'b001; cmd_a <= EMR1_OCD_DEF;
+                    cmd_ras_n  <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
+                    cmd_ba     <= 3'b001; cmd_a <= EMR1_OCD_DEF;
                     wait_cnt   <= {12'd0, WAIT_TMRD};
                     next_state <= ST_INIT_OCD_E;
                     state      <= ST_WAIT_NEXT;
                 end
 
                 ST_INIT_OCD_E: begin
-                    cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
-                    cmd_ba    <= 3'b001; cmd_a <= EMR1_OCD_EX;
+                    cmd_ras_n  <= 1'b0; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b0;
+                    cmd_ba     <= 3'b001; cmd_a <= EMR1_OCD_EX;
                     wait_cnt   <= {12'd0, WAIT_TMRD};
                     next_state <= ST_IDLE;
                     state      <= ST_WAIT_NEXT;
@@ -425,8 +597,10 @@ module ddr2_ctrl #(
                     if (wait_cnt == 16'd0) begin
                         if (next_state == ST_IDLE) begin
                             init_done_r <= 1'b1;
-                            if ((req_we_r || (req_stream_r != 2'd0)) && busy_r)
-                                busy_r <= 1'b0;
+                            if (busy_100) begin
+                                busy_100     <= 1'b0;
+                                done_tog_100 <= ~done_tog_100;
+                            end
                         end
                         state <= next_state;
                     end else begin
@@ -442,41 +616,42 @@ module ddr2_ctrl #(
                         wait_cnt   <= {12'd0, WAIT_TRFC};
                         next_state <= ST_IDLE;
                         state      <= ST_WAIT_NEXT;
-                    end else if (mem_req && !busy_r && !rd_streaming) begin
-                        req_we_r     <= mem_we;
-                        req_burst_r  <= mem_burst;
-                        req_stream_r <= mem_stream;
-                        req_addr_r   <= mem_addr;
-                        req_wdata_r  <= mem_wdata;
-                        req_wstrb_r  <= mem_wstrb;
-                        busy_r       <= 1'b1;
+                    end else if (req_tog_50 != req_ack_100) begin
+                        req_we_100      <= req_we_50;
+                        req_stream_100  <= req_stream_50;
+                        req_addr_100    <= req_addr_50;
+                        req_wdata_100   <= req_wdata_50;
+                        req_wstrb_100   <= req_wstrb_50;
+                        req_ack_100     <= req_tog_50;
+                        busy_100        <= 1'b1;
+                        sbuf_wr_cnt_100 <= 7'd0;
 
-                        cmd_ras_n   <= 1'b0; cmd_cas_n <= 1'b1; cmd_we_n <= 1'b1;
-                        cmd_ba      <= {1'b0, mem_addr[26:25]};
-                        cmd_a       <= mem_addr[24:12];
-                        wait_cnt    <= {12'd0, WAIT_TRCD};
-                        state       <= ST_ACT_WAIT;
+                        cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b1; cmd_we_n <= 1'b1;
+                        cmd_ba    <= {1'b0, req_addr_50[26:25]};
+                        cmd_a     <= req_addr_50[24:12];
+                        wait_cnt  <= {12'd0, WAIT_TRCD};
+                        state     <= ST_ACT_WAIT;
                     end
                 end
 
                 ST_ACT_WAIT: begin
                     if (wait_cnt == 16'd0) begin
-                        if (!req_we_r && (req_stream_r != 2'd0)) begin
+                        if (!req_we_100 && (req_stream_100 != 2'd0)) begin
                             stream_cyc     <= 7'd0;
-                            stream_col     <= req_addr_r[11:2];
-                            stream_cmd_end <= (req_stream_r == 2'd2) ? 7'd62 : 7'd30;
-                            stream_end_cyc <= (req_stream_r == 2'd2) ? 7'd70 : 7'd38;
+                            stream_col     <= req_addr_100[11:2];
+                            stream_cmd_end <= (req_stream_100 == 2'd2) ? 7'd62 : 7'd30;
+                            stream_end_cyc <= (req_stream_100 == 2'd2) ? 7'd73 : 7'd41;
                             state          <= ST_STREAM_RD;
-                        end else if (req_we_r && (req_stream_r != 2'd0)) begin
+                        end else if (req_we_100 && (req_stream_100 != 2'd0)) begin
                             stream_cyc     <= 7'd0;
-                            stream_col     <= req_addr_r[11:2];
-                            stream_cmd_end <= (req_stream_r == 2'd2) ? 7'd62 :
-                                              ((req_stream_r == 2'd1) ? 7'd30 : 7'd6);
-                            stream_end_cyc <= (req_stream_r == 2'd2) ? 7'd65 :
-                                              ((req_stream_r == 2'd1) ? 7'd33 : 7'd9);
+                            stream_col     <= req_addr_100[11:2];
+                            stream_cmd_end <= (req_stream_100 == 2'd2) ? 7'd62 :
+                                              ((req_stream_100 == 2'd1) ? 7'd30 : 7'd6);
+                            stream_end_cyc <= (req_stream_100 == 2'd2) ? 7'd65 :
+                                              ((req_stream_100 == 2'd1) ? 7'd33 : 7'd9);
                             state          <= ST_STREAM_WR;
                         end else begin
-                            state <= req_we_r ? ST_WR_CMD : ST_RD_CMD;
+                            state <= req_we_100 ? ST_WR_CMD : ST_RD_CMD;
                         end
                     end else begin
                         wait_cnt <= wait_cnt - 16'd1;
@@ -501,8 +676,8 @@ module ddr2_ctrl #(
                     wr_dqs_oe <= 1'b1;
                     wr_dqs_hi <= 1'b1;
                     wr_dq_oe  <= 1'b1;
-                    wr_dq0    <= req_wdata_r;
-                    wr_dm0    <= ~req_wstrb_r;
+                    wr_dq0    <= req_wdata_100;
+                    wr_dm0    <= ~req_wstrb_100;
                     wr_dq1    <= 32'd0;
                     wr_dm1    <= 4'b1111;
                     state     <= ST_WR_B23;
@@ -538,7 +713,7 @@ module ddr2_ctrl #(
                     cmd_ras_n <= 1'b1; cmd_cas_n <= 1'b0; cmd_we_n <= 1'b1;
                     cmd_ba    <= req_bank;
                     cmd_a     <= req_col;
-                    wait_cnt  <= 16'd5;
+                    wait_cnt  <= 16'd8;
                     state     <= ST_RD_WAIT;
                 end
 
@@ -562,25 +737,15 @@ module ddr2_ctrl #(
                 end
 
                 ST_PRE: begin
-                    cmd_ras_n <= 1'b0; cmd_cas_n <= 1'b1; cmd_we_n <= 1'b0;
-                    cmd_ba    <= req_bank;
-                    cmd_a     <= 13'd0;
-                    if (!req_we_r) begin
-                        mem_rvalid <= 1'b1;
-                        mem_rdata  <= rbuf0;
-                        if (!req_burst_r) begin
-                            busy_r <= 1'b0;
-                        end else begin
-                            rd_streaming <= 1'b1;
-                            rd_out_idx   <= 2'd1;
-                        end
-                    end
+                    cmd_ras_n  <= 1'b0; cmd_cas_n <= 1'b1; cmd_we_n <= 1'b0;
+                    cmd_ba     <= req_bank;
+                    cmd_a      <= 13'd0;
                     wait_cnt   <= {12'd0, WAIT_TRP};
                     next_state <= ST_IDLE;
                     state      <= ST_WAIT_NEXT;
                 end
 
-                // Open-Page 64-bit Streaming Read (1 BL4/2 clk_50 = 400 MB/s peak)
+                // Open-Page 64-bit Streaming Read (1 BL4/2 clk_100 = 800 MB/s peak into sbuf)
                 ST_STREAM_RD: begin
                     if (!stream_cyc[0] && (stream_cyc <= stream_cmd_end)) begin
                         cmd_ras_n  <= 1'b1;
@@ -590,12 +755,8 @@ module ddr2_ctrl #(
                         cmd_a      <= {3'b000, stream_col};
                         stream_col <= stream_col + 10'd4;
                     end
-                    if (stream_cyc >= 7'd7) begin
-                        mem_rvalid      <= 1'b1;
-                        mem_rvalid_wide <= 1'b1;
-                        mem_rdata       <= rd_dq0;
-                        mem_rdata_hi    <= rd_dq1;
-                    end
+                    if (stream_cyc >= 7'd10)
+                        sbuf_wr_cnt_100 <= sbuf_wr_cnt_100 + 7'd1;
                     if (stream_cyc == stream_end_cyc)
                         state <= ST_STREAM_PRE;
                     else
@@ -611,7 +772,7 @@ module ddr2_ctrl #(
                     state      <= ST_WAIT_NEXT;
                 end
 
-                // Open-Page 64-bit Streaming Write Fill (1 BL4/2 clk_50 = 400 MB/s peak)
+                // Open-Page 64-bit Streaming Write Fill (1 BL4/2 clk_100 = 800 MB/s peak)
                 ST_STREAM_WR: begin
                     if (!stream_cyc[0] && (stream_cyc <= stream_cmd_end)) begin
                         cmd_ras_n  <= 1'b1;
@@ -628,10 +789,10 @@ module ddr2_ctrl #(
                         wr_dqs_oe <= 1'b1;
                         wr_dqs_hi <= 1'b1;
                         wr_dq_oe  <= 1'b1;
-                        wr_dq0    <= req_wdata_r;
-                        wr_dq1    <= req_wdata_r;
-                        wr_dm0    <= ~req_wstrb_r;
-                        wr_dm1    <= ~req_wstrb_r;
+                        wr_dq0    <= req_wdata_100;
+                        wr_dq1    <= req_wdata_100;
+                        wr_dm0    <= ~req_wstrb_100;
+                        wr_dm1    <= ~req_wstrb_100;
                     end
                     if (stream_cyc == stream_end_cyc)
                         state <= ST_WR_POST;

@@ -274,13 +274,14 @@ TIMESPEC "TS_cdc_mclk48_to_50"   = FROM "tnm_mclk_48" TO "tnm_clk_50"  TIG;
 TIMESPEC "TS_cdc_50_to_mclk44"   = FROM "tnm_clk_50"  TO "tnm_mclk_44" TIG;
 TIMESPEC "TS_cdc_mclk44_to_50"   = FROM "tnm_mclk_44" TO "tnm_clk_50"  TIG;
 
-# Keep DDR2 read capture FFs beside ILOGIC pads and each OE/DM FF local
-NET "u_ddr2.u_phy.dq_in_r[*]" MAXDELAY = 1.6 ns;
-INST "u_ddr2.u_phy.gen_oe_mux_ff[0].u_oe_mux_ff" BEL = AFF;
-INST "u_ddr2.u_phy.gen_oe_mux_ff[1].u_oe_mux_ff" BEL = AFF;
-INST "u_ddr2.u_phy.gen_oe_mux_ff[2].u_oe_mux_ff" BEL = AFF;
-INST "u_ddr2.u_phy.gen_oe_mux_ff[3].u_oe_mux_ff" BEL = AFF;
-INST "u_ddr2.u_phy.gen_dm_mux_ff[0].u_dm_mux_ff" BEL = AFF;
-INST "u_ddr2.u_phy.gen_dm_mux_ff[1].u_dm_mux_ff" BEL = AFF;
-INST "u_ddr2.u_phy.gen_dm_mux_ff[2].u_dm_mux_ff" BEL = AFF;
-INST "u_ddr2.u_phy.gen_dm_mux_ff[3].u_dm_mux_ff" BEL = AFF;
+# Keep GMII TX BRAMs and TX output stage near Bank 2 Ethernet pads (bottom edge, Y=0..3)
+INST "u_soc.u_eth_mac.gen_tx_bram[*].u_tx_bram.u_ramb16_*" AREA_GROUP = "AG_ETH_TX_BRAM";
+AREA_GROUP "AG_ETH_TX_BRAM" RANGE = RAMB16_X3Y20:RAMB16_X4Y30;
+NET "u_soc.u_eth_mac.tx_en_s1"     MAXDELAY = 5.0 ns;
+NET "u_soc.u_eth_mac.tx_d_s1[*]"   MAXDELAY = 5.0 ns;
+NET "u_soc.u_eth_mac.tx_d_hi_s1[*]" MAXDELAY = 5.0 ns;
+
+# Keep ULPI USB packet BRAMs near Bank 0 ULPI pads (top-left, Y=172..175)
+INST "u_soc.gen_usb_ulpi.u_usb.u_rx_ram.u_ramb16" AREA_GROUP = "AG_ULPI_BRAM";
+INST "u_soc.gen_usb_ulpi.u_usb.u_tx_ram.u_ramb16" AREA_GROUP = "AG_ULPI_BRAM";
+AREA_GROUP "AG_ULPI_BRAM" RANGE = RAMB16_X1Y64:RAMB16_X2Y76;

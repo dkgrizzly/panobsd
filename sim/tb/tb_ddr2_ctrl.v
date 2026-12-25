@@ -5,11 +5,13 @@
 
 module tb_ddr2_ctrl;
 
-    reg clk_100 = 1'b0;
-    reg clk_50  = 1'b0;
-    reg rst_n   = 1'b0;
+    reg clk_100    = 1'b0;
+    reg clk_100_90 = 1'b0;
+    reg clk_50     = 1'b0;
+    reg rst_n      = 1'b0;
 
     always #5.0 clk_100 = ~clk_100;
+    always @(clk_100) clk_100_90 <= #2.5 clk_100;
     always @(posedge clk_100) clk_50 <= ~clk_50;
 
     reg        mem_req   = 1'b0;
@@ -48,6 +50,7 @@ module tb_ddr2_ctrl;
     ) dut (
         .clk_50        (clk_50),
         .clk_100       (clk_100),
+        .clk_100_90    (clk_100_90),
         .rst_n         (rst_n),
         .rd_tap        (3'd4),
         .mem_init_done (mem_init_done),

@@ -199,6 +199,7 @@ module panovnc_g2_top (
     ) u_ddr2 (
         .clk_50        (clk_50),
         .clk_100       (clk_100),
+        .clk_100_90    (clk_100_90),
         .rst_n         (soc_rst_n),
         .rd_tap        (ddr2_rd_tap),
         .mem_init_done (mem_init_done),

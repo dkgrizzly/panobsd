@@ -766,7 +766,7 @@ soc-g2-bit: soc-g2-synth
 	cd $(BUILD_DIR) && \
 	ngdbuild -aul -p $(G2_PART) -uc ../constraints/pano_g2.ucf panovnc_g2_top.edif panovnc_g2_top.ngd && \
 	map -p $(G2_PART) -pr b -ol high -xe n -register_duplication on -t 2 -mt 2 -w -o panovnc_g2_top_map.ncd panovnc_g2_top.ngd panovnc_g2_top.pcf && \
-	par -ol high -xe n -mt 4 -w panovnc_g2_top_map.ncd panovnc_g2_top.ncd panovnc_g2_top.pcf && \
+	par -ol high -xe c -mt 4 -w panovnc_g2_top_map.ncd panovnc_g2_top.ncd panovnc_g2_top.pcf && \
 	trce -v 3 -s 2 -n 3 -fastpaths panovnc_g2_top.ncd panovnc_g2_top.pcf -o panovnc_g2_top.twr && \
 	bitgen -w -g Binary:Yes -g StartupClk:Cclk -g ConfigRate:26 -g Compress panovnc_g2_top.ncd panovnc_g2_top.bit panovnc_g2_top.pcf && \
 	$(PYTHON) ../tools/bit2bin.py panovnc_g2_top.bit -o gateware_g2.bin && \
