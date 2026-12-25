@@ -1,6 +1,6 @@
 # PanoBSD Development Milestones (M0–M11)
 
-PanoBSD targets the **Panologic G2 Rev B** (`XC6SLX150-2FGG484`, `50 MHz` SoC, `128 MB` DDR2) first, keeping all hardware build, license, and privacy gates active from **M0** onward.
+PanoBSD supports **Panologic G2 Rev B** (`XC6SLX150-2FGG484`, primary target) and **Panologic G1** (`XC3S1600E-5FGG320C`, hardware verified) with a unified RV32 `vmunix` kernel, plus partial/planned support for **Panologic G2 Rev C** (`XC6SLX100-2FGG484`). All hardware build, license, and privacy gates remain active from **M0** onward.
 
 Commit messages for each milestone follow **ASD-STE100** style (clear, active-voice sentences).
 
@@ -21,7 +21,17 @@ Commit messages for each milestone follow **ASD-STE100** style (clear, active-vo
 | **M8** | X11 (`Xfbdev` over `/dev/fb0` + `ukbd0`/`ums0`, XRandR, XFS v2/`xfs`, `xauth`/DES, XDMCP/`xdm`, `RENDER`/`XKB`, `twm` & `xterm`) | `SPEC-004` | Complete |
 | **M9** | mbedTLS & `/dev/crypto` Hardware Crypto Offload (AES/GHASH/ChaCha20 + OpenSSL Shims for `dc` & `ftp`) | `SPEC-002` | Complete |
 | **M10** | USB 2.0 High-Speed (480 Mbps) ULPI Host & Kernel Driver (`PING`/`NYET`, USB2514 `SPLIT`) | `SPEC-002`, `SPEC-003` | Complete (Sim Verified) |
-| **M11** | `panobsd-ports` Cross-Build & `opkg` Package Ecosystem (`~/panologic/panobsd-ports`) | `SPEC-003` | Planned |
+| **M11** | `panobsd-ports` Cross-Build & `opkg` Package Ecosystem (`~/panologic/panobsd-ports`) | `SPEC-003` | Complete (Sim Verified) |
+
+---
+
+## Target Hardware Status (G1, G2 Rev B, G2 Rev C)
+
+| Target | FPGA / `SYS_ID` | SoC & Memory | ISE Build & Timing | Verification Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **G2 Rev B** | `XC6SLX150-2FGG484` / `0x5056_0101` | `50 MHz` SoC, `128 MB` Dual-Bank DDR2 (`100 MHz` CK / `200 MT/s`, `800 MB/s` peak), `16 MB` SPI Flash | `Timing errors: 0, Score: 0 (Setup/Max: 0, Hold: 0)`, `DRC: 0`, `43,053` Slice LUTs (`46%`), `17,762` Slice Registers (`9%`), `148/268` `RAMB16BWER` (`55%`), `2` `RAMB8BWER`, `12` `DSP48A1` | **Sim & Hardware Verified** — DDR2 upgraded from `50 MHz` (`100 MT/s`) to `100 MHz` CK (`200 MT/s`) via `ODDR2`/`IDDR2`/`IODELAY2`, `clk_100_90`, synchronous 2:1 `clk_50` bridge, `2x` `RAMB16BWER` stream read buffer, and targeted `AG_ETH_TX_BRAM`/`AG_ULPI_BRAM` floorplan. Passes `test-ddr2` and Verilator M1/M2/M3/M4/M7 suites. Live G2B hardware soak for `100 MHz` DDR2 pending; prior `50 MHz` DDR2 G2B hardware verified through M2–M6, X11, NFS root, and `opkg`. |
+| **G1** | `XC3S1600E-5FGG320C` / `0x5056_0001` | `25 MHz` SoC, `32 MB` Mobile LPDDR (`50 MHz` DDR), `1 MB` M25P80 / `4 MB` MX25L3233F SPI Flash | `Timing errors: 0, Score: 0`, `27.998 MHz` Fmax, `21,347` 4-input LUTs (`72%`), `9,279` FFs (`31%`), `13,704` occupied slices (`92%`), `29/36` `RAMB16` (`80%`), `8/36` `MULT18X18SIO`, `2/8` DCMs | **Sim & Hardware Verified** — Verified in Verilator (`test-g1-boot-verilator`, `test-g1-kernel-verilator`) and on live G1 hardware: SPI cold boot (`MX25L3233F`, `0xc22016`), `CAL TAP 2`, `panoboot-g1`, `uart0`, `fb0` EDID `640x480x8` (`THS8135` + `ICS307M`), `isp17600` USB 2.0 HID + MSC `sd0`, `pano0` `10/100 Mbps` MII Ethernet (`KSZ8721BL`), TFTP `md0` ramdisk boot, and NFSv3/v2 diskless root boot. Audio and HW crypto omitted to fit `XC3S1600E`. |
+| **G2 Rev C** | `XC6SLX100-2FGG484` / `0x5056_0102` | `50 MHz` SoC envelope, `128 MB` DDR2, `8 MB` SPI Flash (`64 KB` sectors) | Not yet built | **Partial / Planned** — `SYS_ID_G2C`, `BOARD_IS_G2C()`, `8 MB` MultiBoot flash slot constants (`boot_rom`, `panoboot`), and `panoflash.py`/`panotool.py` recognition are implemented. Dedicated `XC6SLX100` `Makefile.pano` target, UCF floorplan, `8 MB` SPIFS layout, synthesis/timing closure, and hardware bringup remain to be done. |
 
 ---
 

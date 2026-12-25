@@ -12,6 +12,21 @@ SPI flash is **not** used as a general-purpose runtime root filesystem. On G2 Re
   - Initial memory disk image (`/boot/ramdisk.fs`)
 - `0xFC0000 – 0xFFFFFF` (`256 KB`): Preserved `G2_LDR_SETTINGS` sector
 
+### G1 SPI Flash Layout (`1 MB` M25P80 / `4 MB` MX25L3233F, `64 KB` sectors)
+- `0x000000 – 0x0BFFFF` (`768 KB`): FPGA gateware bitstream (`gateware_g1.bin`)
+- `0x0C0000 – 0x0EFFFF` (`192 KB`): Stage-2 `panoboot-g1` (`panoboot_g1.ptfw`), loaded into `32 MB` LPDDR at `0x41E0_0000` (kernel `0x4000_0000`, `md0` ramdisk `0x4140_0000` max `4 MB`, staging `0x41A0_0000`, framebuffer `0x41F0_0000`, bootinfo `0x41FF_0000`)
+- `0x0F0000 – 0x0F0FFF`: Persistent `PTCF` MAC/network config
+- `0x0F1000 – 0x0FFFFF`: Persistent `panoboot-g1` `PBCG` boot configuration (`save` command)
+- No on-flash LittleFS SPIFS volume is used on G1; G1 boots kernels and root filesystems via **TFTP** (`md0`), **NFSv3/v2**, or **USB mass storage** (`sd0`).
+
+### G2 Rev C SPI Flash Layout (`8 MB`, `64 KB` sectors — Planned)
+Slot constants are defined in `boot/rom/panovnc_regs.h`, `boot/panoboot/spi_flash.c`, and `tools/panoflash.py`; dedicated gateware builds and `8 MB` SPIFS sizing are not yet implemented:
+- `0x280000 – 0x5AFFFF` (`3.19 MB`): MultiBoot application gateware slot
+- `0x5B0000 – 0x5EFFFF` (`256 KB`): Stage-2 `panoboot` (`PTFW`) slot
+- `0x5F0000 – 0x5FFFFF` (`64 KB`): Persistent `PTCF` config slot
+- `0x6B000D` / `0x6C000D`: Protected factory MAC offsets
+- `0x7F0000 – 0x7FFFFF` (`64 KB`): Preserved loader settings sector
+
 ## 2. Two-Stage Boot Flow
 1. **Stage 1 (`boot/rom/`, `8 KB` BRAM)**:
    - Calibrates G2 dual-bank DDR2 read DQS tap (`0x1000_0028`).
